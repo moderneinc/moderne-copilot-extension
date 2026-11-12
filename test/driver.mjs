@@ -164,8 +164,9 @@ const scenarios = {
         const sendH = sends(dir).find((r) => r.options.prompt.endsWith("from h"));
         check("delivery: the watch delivers a new message at once", sendH && sendH.t - tPut < 1000, sendH && sendH.t - tPut);
 
-        // mod removes the inbox and makes it again: the rescan picks the new one up
-        rmSync(inbox, { recursive: true });
+        // mod removes the inbox and makes it again: the rescan picks the new one up. The extension sees the files
+        // go and can write one while they do, which fails the removal with ENOTEMPTY, so it tries again.
+        rmSync(inbox, { recursive: true, maxRetries: 10, retryDelay: 50 });
         await sleep(1200);
         mkdirSync(inbox);
         const tPutI = Date.now();
