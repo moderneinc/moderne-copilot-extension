@@ -1,0 +1,12 @@
+{
+  "name": "moderne-copilot-extension",
+  "owner": { "name": "Moderne" },
+  "metadata": { "description": "Moderne's extension for GitHub Copilot" },
+  "plugins": [
+    {
+      "name": "moderne",
+      "source": "./",
+      "description": "Messages from the agents working on a Moderne changeset, and a live canvas of the changeset."
+    }
+  ]
+}

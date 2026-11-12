@@ -1,0 +1,170 @@
+// Fake `mod` for testing the Moderne Copilot extension: `mod agent attach <changeset> [--session <id>] --inbox <dir> --json`,
+// `mod agent close` and `mod graphql`. The driver puts a launcher for it on the extension's PATH.
+//   FAKE_MOD_LOG        where it logs (default: fake-mod.log next to this script)
+//   FAKE_FAIL=1         print an error to stderr and exit 1 before opening
+//   FAKE_FAIL_ONCE=<f>  as FAKE_FAIL, but only while file <f> does not exist yet (it creates it)
+//   FAKE_HANG=1         never open
+//   FAKE_OPEN_DELAY_MS  delay before the JSON line (default 500)
+//   FAKE_MSG_PROMPT     after opening, write one message with this prompt into the inbox
+//   FAKE_MSG_DELAY_MS   delay before that message (default 800)
+//   FAKE_IGNORE_EOF=1   keep running after stdin EOF (until SIGTERM)
+//   FAKE_EXIT_AFTER_MS  exit 0 on its own this long after opening
+//   FAKE_PICKUP_FAILS=1 with --session: say on stderr it cannot be picked up, and open a new one
+// With --session <id> it picks that session up ("resumed": true); without, it opens 20261111150000-FaKe1.
+const fs = require("fs");
+const path = require("path");
+
+const LOG = process.env.FAKE_MOD_LOG || path.join(__dirname, "fake-mod.log");
+const log = (m) => fs.appendFileSync(LOG, `${new Date().toISOString()} pid=${process.pid} ${m}\n`);
+const args = process.argv.slice(2);
+
+// `mod graphql -f name=value ... -`: answers from FAKE_GRAPHQL_DIR/<id>.json (the changeset query) or
+// FAKE_GRAPHQL_DIR/pulls-<commit>.json, after FAKE_GRAPHQL_DELAY_MS. FAKE_GRAPHQL_FAIL=1 answers with an error.
+if (args[0] === "graphql") {
+    const vars = {};
+    for (let i = 1; i < args.length; i++) {
+        if (args[i] === "-f") {
+            const [name, ...value] = args[++i].split("=");
+            vars[name] = value.join("=");
+        }
+    }
+    let query = "";
+    process.stdin.on("data", (d) => (query += d));
+    process.stdin.on("end", () => {
+        const kind = query.includes("ModernePullRequests") ? "pulls" : query.includes("ModerneChangeset") ? "changeset" : "other";
+        log(`graphql begin ${kind} ${JSON.stringify(vars)}`);
+        setTimeout(() => {
+            if (process.env.FAKE_GRAPHQL_FAIL) {
+                process.stdout.write(JSON.stringify({ errors: [{ message: "Fake failure from the API" }], data: null }) + "\n");
+                process.stderr.write("\nFAILURE: mod failed with an exception\n\n● What went wrong:\nThe response holds an error:\n - Fake failure from the API\n\nMOD FAILED in (1s)\n");
+                log(`graphql end ${kind} failed`);
+                process.exit(1);
+            }
+            const file = path.join(process.env.FAKE_GRAPHQL_DIR || __dirname, kind === "pulls" ? `pulls-${vars.commit}.json` : `${vars.id}.json`);
+            let body;
+            try {
+                body = fs.readFileSync(file, "utf8");
+            } catch {
+                body = JSON.stringify({ data: { organization: { changeset: { edges: [] }, children: { count: 0, edges: [] } } } });
+            }
+            process.stdout.write(body.trim() + "\n");
+            log(`graphql end ${kind} ${vars.id}`);
+            process.exit(0);
+        }, Number(process.env.FAKE_GRAPHQL_DELAY_MS || 300));
+    });
+    return;
+}
+
+// `mod agent close <changeset>/<session> --json`: answers FAKE_CLOSE_RESULTS[address] (a JSON object), else
+// CLOSED, after FAKE_CLOSE_DELAY_MS (default 200). With FAKE_MODERNE_STATE=<dir> the first close of an address
+// answers CLOSED and every later one ALREADY_ENDED, as Moderne does. FAKE_CLOSE_FAIL=<text> fails each close
+// of an address that contains it, as when Moderne cannot be reached. The log names the extension that asked by
+// its HARNESS_EXT, since on Windows the parent process is cmd.exe.
+if (args[0] === "agent" && args[1] === "close") {
+    const address = args[2];
+    log(`close ${JSON.stringify(args)} by=${process.env.HARNESS_EXT ?? process.ppid}`);
+    setTimeout(() => {
+        if (process.env.FAKE_CLOSE_FAIL && address.includes(process.env.FAKE_CLOSE_FAIL)) {
+            process.stderr.write("\nFAILURE: mod failed with an exception\n\n● What went wrong:\nUnable to read the sessions on changeset " +
+                address.split("/")[0] + "\n\nMOD FAILED in (1s)\n");
+            log(`close failed ${address}`);
+            process.exit(1);
+        }
+        let result = JSON.parse(process.env.FAKE_CLOSE_RESULTS || "{}")[address] || "CLOSED";
+        if (process.env.FAKE_MODERNE_STATE) {
+            try {
+                fs.writeFileSync(path.join(process.env.FAKE_MODERNE_STATE, address.replace("/", "_")), "", { flag: "wx" });
+            } catch {
+                result = "ALREADY_ENDED";
+            }
+        }
+        const [changeset, session] = address.split("/");
+        process.stdout.write("noise on stdout before the result\n");
+        process.stdout.write(JSON.stringify({ changeset, session, address, result }) + "\n");
+        log(`closed ${address}: ${result}`);
+        process.exit(0);
+    }, Number(process.env.FAKE_CLOSE_DELAY_MS || 200));
+    return;
+}
+
+log(`start ${JSON.stringify(args)} ppid=${process.ppid}`);
+if (args[0] !== "agent" || args[1] !== "attach" || !args.includes("--json") || !args.includes("--inbox")) {
+    process.stderr.write("fake mod: only `agent attach <changeset> --inbox <dir> --json`\n");
+    process.exit(2);
+}
+const changeset = args[2];
+const inbox = args[args.indexOf("--inbox") + 1];
+const previous = args.includes("--session") ? args[args.indexOf("--session") + 1] : null;
+
+process.stdin.on("data", () => {});
+process.stdin.on("end", () => {
+    log("stdin EOF");
+    if (!process.env.FAKE_IGNORE_EOF) {
+        log("exit 0 after EOF (session closed)");
+        process.exit(0);
+    }
+});
+process.on("SIGTERM", () => {
+    log("SIGTERM, exit 0 (session closed)");
+    process.exit(0);
+});
+process.on("SIGINT", () => {
+    log("SIGINT, exit 0 (session closed)");
+    process.exit(0);
+});
+
+if (process.env.FAKE_FAIL_ONCE && !fs.existsSync(process.env.FAKE_FAIL_ONCE)) {
+    fs.writeFileSync(process.env.FAKE_FAIL_ONCE, "");
+    process.stderr.write("\nFAILURE: mod failed with an exception\n\n● What went wrong:\nUnable to read the sessions on changeset " +
+        changeset + "\n\nMOD FAILED in (1s)\n");
+    log("failed once, exit 1");
+    process.exit(1);
+}
+if (process.env.FAKE_FAIL) {
+    process.stderr.write("Not logged in to Moderne. Run mod config moderne login.\n");
+    process.exit(1);
+}
+if (process.env.FAKE_HANG) {
+    setInterval(() => {}, 1 << 30);
+    return;
+}
+
+setTimeout(() => {
+    process.stderr.write("[modw] wrapper noise on stderr\n");
+    process.stdout.write("noise on stdout before the session line\n");
+    const resumed = !!previous && !process.env.FAKE_PICKUP_FAILS;
+    if (previous && !resumed) {
+        process.stderr.write(`Unable to pick up session ${previous}: it ended CANCELED. Opening a new session.\n`);
+    }
+    const session = resumed ? previous : previous ? "20261111160000-FaKe2" : "20261111150000-FaKe1";
+    process.stdout.write(JSON.stringify({ changeset, session, address: `${changeset}/${session}`, resumed }) + "\n");
+    log(`${resumed ? "picked up" : "opened"} ${changeset}/${session}, inbox ${inbox}`);
+    if (process.env.FAKE_EXIT_AFTER_MS) {
+        setTimeout(() => {
+            log("exit 0 on its own");
+            process.exit(0);
+        }, Number(process.env.FAKE_EXIT_AFTER_MS));
+    }
+    if (process.env.FAKE_MSG_PROMPT) {
+        setTimeout(() => {
+            const id = "20261111150100-MsG01";
+            const tmp = path.join(inbox, `${id}.json.tmp`);
+            fs.writeFileSync(tmp, JSON.stringify({ id, prompt: process.env.FAKE_MSG_PROMPT, source: "agent-moderne" }));
+            fs.renameSync(tmp, path.join(inbox, `${id}.json`));
+            log(`wrote ${id}.json`);
+        }, Number(process.env.FAKE_MSG_DELAY_MS || 800));
+    }
+    const seen = new Set();
+    setInterval(() => {
+        try {
+            for (const f of fs.readdirSync(inbox)) {
+                if (!seen.has(f) && !f.endsWith(".tmp")) {
+                    seen.add(f);
+                    log(`inbox has ${f} ${fs.readFileSync(path.join(inbox, f), "utf8").trim()}`);
+                }
+            }
+        } catch {
+            // inbox gone
+        }
+    }, 100);
+}, Number(process.env.FAKE_OPEN_DELAY_MS || 500));
