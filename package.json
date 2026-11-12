@@ -1,0 +1,11 @@
+{
+  "name": "moderne-copilot-extension",
+  "private": true,
+  "description": "Moderne's extension for GitHub Copilot",
+  "scripts": {
+    "test": "node test/driver.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

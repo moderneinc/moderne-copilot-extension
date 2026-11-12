@@ -1,0 +1,7 @@
+{
+  "name": "moderne",
+  "description": "Messages from the agents working on a Moderne changeset, and a live canvas of the changeset.",
+  "version": "0.1.0",
+  "author": { "name": "Moderne" },
+  "extensions": "extensions"
+}

@@ -1,0 +1,8 @@
+{
+  "name": "@github/copilot-sdk",
+  "version": "0.0.0-harness",
+  "type": "module",
+  "exports": {
+    "./extension": "./extension.js"
+  }
+}

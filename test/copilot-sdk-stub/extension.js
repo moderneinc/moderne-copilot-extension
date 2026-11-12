@@ -1,0 +1,108 @@
+// Stub of @github/copilot-sdk/extension for testing the Moderne extension without Copilot.
+// Records what the extension does to HARNESS_OUT (JSON lines). Reads stdin like the real SDK,
+// so closing the extension's stdin ends the "connection".
+//   TAKE=before|never   emit user.message before send returns, or never (default: TAKE_DELAY_MS later)
+//   SEND_FAIL=<text>    send rejects for prompts containing <text>
+//   CALL_TOOL=<json>    array of argument objects; the first tool is called with each, in order
+//   CALL_TOOL_DELAY_MS  delay before the first tool call (default 50)
+//   HARNESS_SESSION_ID  the Copilot session's id (default "harness")
+//   HARNESS_WORKSPACE_PATH  the session's workspacePath (default none, as with infinite sessions off)
+import { appendFileSync } from "node:fs";
+
+const record = (o) => appendFileSync(process.env.HARNESS_OUT, JSON.stringify({ t: Date.now(), pid: process.pid, ...o }) + "\n");
+
+export class CanvasError extends Error {
+    constructor(code, message) {
+        super(message);
+        this.code = code;
+    }
+}
+
+export function createCanvas({ open, onClose, actions, ...declaration }) {
+    return { declaration, open, onClose };
+}
+
+export async function joinSession(config = {}) {
+    process.stdin.on("data", () => {});
+    const handlers = [];
+    let n = 0;
+    const emit = (type, data) => {
+        for (const h of handlers) {
+            if (h.type === type || h.type === null) {
+                h.fn({ type, data, id: `ev-${++n}`, timestamp: new Date().toISOString() });
+            }
+        }
+    };
+    const session = {
+        sessionId: process.env.HARNESS_SESSION_ID ?? "harness",
+        workspacePath: process.env.HARNESS_WORKSPACE_PATH || undefined,
+        async send(options) {
+            const messageId = `msg-${process.pid}-${++n}`;
+            record({ kind: "send", messageId, options });
+            if (process.env.SEND_FAIL && options.prompt.includes(process.env.SEND_FAIL)) {
+                throw new Error("fake send failure");
+            }
+            const take = () => emit("user.message", { messageId, content: options.prompt, source: options.source });
+            if (process.env.TAKE === "before") {
+                take();
+            } else if (process.env.TAKE !== "never") {
+                setTimeout(take, Number(process.env.TAKE_DELAY_MS || 300));
+            }
+            return messageId;
+        },
+        on(typeOrFn, fn) {
+            handlers.push(typeof typeOrFn === "function" ? { type: null, fn: typeOrFn } : { type: typeOrFn, fn });
+            return () => {};
+        },
+        async log(message, options) {
+            record({ kind: "log", message, options });
+        },
+    };
+    record({
+        kind: "join",
+        tools: (config.tools || []).map(({ handler, ...t }) => t),
+        canvases: (config.canvases || []).map((c) => c.declaration),
+        configKeys: Object.keys(config),
+    });
+    // CANVAS_OPS: array of { open: { instanceId, input } } or { close: { instanceId } }, in order.
+    if (process.env.CANVAS_OPS) {
+        setTimeout(async () => {
+            const canvas = config.canvases[0];
+            for (const op of JSON.parse(process.env.CANVAS_OPS)) {
+                if (op.wait) {
+                    await new Promise((r) => setTimeout(r, op.wait));
+                    continue;
+                }
+                try {
+                    if (op.open) {
+                        const result = await canvas.open({ sessionId: "harness", extensionId: "user:moderne", canvasId: canvas.declaration.id, ...op.open });
+                        record({ kind: "canvas.open", op: op.open, result });
+                    } else {
+                        await canvas.onClose?.({ sessionId: "harness", extensionId: "user:moderne", canvasId: canvas.declaration.id, ...op.close });
+                        record({ kind: "canvas.close", op: op.close });
+                    }
+                } catch (e) {
+                    record({ kind: "canvas.error", op, code: e.code, error: e.message });
+                }
+            }
+        }, 50);
+    }
+    if (process.env.CALL_TOOL) {
+        setTimeout(async () => {
+            for (const args of JSON.parse(process.env.CALL_TOOL)) {
+                const tool = config.tools[0];
+                const controller = new AbortController();
+                const t0 = Date.now();
+                try {
+                    const result = await tool.handler(args, { toolName: tool.name, signal: controller.signal });
+                    record({ kind: "tool", args, result, ms: Date.now() - t0 });
+                } catch (e) {
+                    record({ kind: "tool", args, error: e.message, ms: Date.now() - t0 });
+                } finally {
+                    controller.abort(); // the real SDK aborts the signal once the handler returns
+                }
+            }
+        }, Number(process.env.CALL_TOOL_DELAY_MS || 50));
+    }
+    return session;
+}
