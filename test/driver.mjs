@@ -910,6 +910,30 @@ scenarios.canvasServe = async function () {
     await run.exited;
 };
 
+// The page tells this Copilot session's own watcher from other people's by the address it attached as.
+scenarios.canvasSelf = async function () {
+    const dir = prepare("canvas-self");
+    const other = "20261108022410-spdOz";
+    const run = startExt(dir, {
+        HARNESS_SESSION_ID: COPILOT_SESSION,
+        FAKE_GRAPHQL_DIR: FIXTURES,
+        CALL_TOOL: JSON.stringify([{ changeset: ROOT }]),
+        CANVAS_OPS: JSON.stringify([
+            { open: { instanceId: "a", input: { changeset: ROOT } } },
+            { open: { instanceId: "b", input: { changeset: other } } },
+        ]),
+    });
+    await until(() => tools(dir).length === 1 && opens(dir).length === 2 && existsSync(recordOf(dir)), WAIT);
+    const [own, elsewhere] = opens(dir).map((r) => r.result.url);
+    const ownRead = JSON.parse((await get(own + "changeset")).body || "{}");
+    const otherRead = JSON.parse((await get(elsewhere + "changeset")).body || "{}");
+    check("canvas self: the read names the session this Copilot session attached as", ownRead.self === `${ROOT}/${FAKE1}`, ownRead.self);
+    check("canvas self: and still carries the read", ownRead.data?.organization?.changeset?.edges?.[0]?.node?.id === ROOT, ownRead.error);
+    check("canvas self: none on a changeset it did not attach to", otherRead.self === null, otherRead.self);
+    run.child.stdin.end();
+    await run.exited;
+};
+
 scenarios.canvasReadFails = async function () {
     const dir = prepare("canvas-read-fails");
     const run = startExt(dir, { FAKE_GRAPHQL_DIR: FIXTURES, FAKE_GRAPHQL_FAIL: "1",

@@ -2,9 +2,10 @@
 <!--
   The moderne-changeset canvas. extension.mjs serves it next to two JSON routes: changeset, the
   changeset with the changesets under it, and pulls, the pull request state of one commit job.
-  The body is Moderne's Activity tree: a Project lane, then Changeset, Commit job, and Data Table
-  and Visualization, drawn as moderne-ui draws them. Lane and status colors are Moderne design
-  system tokens; the surface and text keep the Copilot app's theme tokens.
+  The body is a grid: the changesets down the side, newest first, and a column for each agent
+  across, with a mark on every changeset the agent has a session on. The Copilot sessions watching
+  the changeset are named above it, outside the grid. Status, avatar and lane colours are Moderne
+  design system tokens; the surface and text keep the Copilot app's theme tokens.
 -->
 <html lang="en">
 <head>
@@ -18,64 +19,75 @@
     --mc-bg: #ffffff;
     --mc-fg: #232342;
     --mc-muted: #62627a;
+    --mc-secondary: #4d4d60;
     --mc-border: rgba(35, 35, 66, 0.12);
-    --mc-subtle: #f6f8fa;
     --mc-link: #0046b5;
-    /* @moderneinc/design-system-tokens, light. The project lane is moderne-ui's --activity-factory. */
-    --lane-factory: #7a2694;
+    /* Moderne design system 7.6, light. The project lane is moderne-ui's --activity-factory. */
+    --border-subtle: rgba(35, 35, 66, 0.08);
+    --border-strong: rgba(35, 35, 66, 0.5);
+    --highlight: rgba(62, 123, 246, 0.1);
+    --brand: #1055e2;
+    --lane-project: #7a2694;
     --lane-changeset: #9d5be8;
     --lane-commit-job: #1055e2;
     --lane-visualization: #27aa88;
-    --status-info: #2668b5;
-    --status-success: #237341;
-    --status-error: #d43c2a;
-    --status-warning: #b07210;
-    --status-queued: #9472d4;
-    --status-neutral: #706960;
+    --active-fg: #5530a8; --active-solid: #7048c8;
+    --success-fg: #1d5937; --success-solid: #237341;
+    --error-fg: #c9291c; --error-solid: #d43c2a;
+    --warning-fg: #b68b12; --warning-solid: #b07210;
+    --neutral-fg: #4a453e; --neutral-solid: #706960;
+    --canceled-fg: #5c5040; --canceled-solid: #7a6e5c;
+    --queued-solid: #9472d4;
+    --user-bg: #232342; --user-fg: #fbfaf6;
+    --av2-fg: #1d5937; --av2-bg: rgba(48, 242, 132, 0.1); --av2-border: rgba(48, 242, 132, 0.35);
+    --av3-fg: #935b00; --av3-bg: rgba(255, 168, 61, 0.1); --av3-border: rgba(255, 168, 61, 0.35);
+    --av4-fg: #e6399b; --av4-bg: rgba(230, 57, 155, 0.14); --av4-border: rgba(230, 57, 155, 0.4);
+    --av6-fg: #0e4a45; --av6-bg: rgba(14, 74, 69, 0.16); --av6-border: rgba(14, 74, 69, 0.42);
+    --av7-fg: #1055e2; --av7-bg: rgba(62, 123, 246, 0.1); --av7-border: rgba(62, 123, 246, 0.35);
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-color-mode="light"]):not([data-theme-tone="light"]) {
-      --mc-bg: #0d1117;
-      --mc-fg: #f1f0ea;
-      --mc-muted: #9c9ca8;
-      --mc-border: rgba(240, 240, 246, 0.12);
-      --mc-subtle: #151b23;
-      --mc-link: #73aaff;
-      --lane-factory: #c282d5;
-      --lane-commit-job: #7fa9f9;
-      --lane-visualization: #25d0c0;
-      --status-info: #468ee4;
-      --status-success: #37c36e;
-      --status-error: #eb4b2d;
-      --status-warning: #f0a028;
-      --status-queued: #a07deb;
-      --status-neutral: #9b9487;
+      --mc-bg: #0d1117; --mc-fg: #f1f0ea; --mc-muted: #9c9ca8; --mc-secondary: #b9b9c6;
+      --mc-border: rgba(240, 240, 246, 0.12); --mc-link: #73aaff;
+      --border-subtle: rgba(240, 240, 246, 0.08); --border-strong: rgba(240, 240, 246, 0.38);
+      --highlight: rgba(127, 169, 249, 0.16); --brand: #7fa9f9;
+      --lane-project: #c282d5; --lane-commit-job: #7fa9f9; --lane-visualization: #25d0c0;
+      --active-fg: #9b73f0; --active-solid: #825ae1; --success-fg: #30f284; --success-solid: #37c36e;
+      --error-fg: #fa826f; --error-solid: #eb4b2d; --warning-fg: #e8ba4c; --warning-solid: #f0a028;
+      --neutral-fg: #aca598; --neutral-solid: #9b9487; --canceled-fg: #a59b8a; --canceled-solid: #948876;
+      --queued-solid: #a07deb; --user-bg: #30f284; --user-fg: #1d5937;
+      --av2-fg: #30f284; --av2-bg: rgba(48, 242, 132, 0.16); --av2-border: rgba(48, 242, 132, 0.42);
+      --av3-fg: #ffa83d; --av3-bg: rgba(255, 168, 61, 0.16); --av3-border: rgba(255, 168, 61, 0.42);
+      --av4-fg: #e6399b; --av4-bg: rgba(230, 57, 155, 0.14); --av4-border: rgba(230, 57, 155, 0.4);
+      --av6-fg: #25d0c0; --av6-bg: rgba(37, 208, 192, 0.16); --av6-border: rgba(37, 208, 192, 0.42);
+      --av7-fg: #3e7bf6; --av7-bg: rgba(62, 123, 246, 0.16); --av7-border: rgba(62, 123, 246, 0.4);
     }
   }
   :root[data-color-mode="dark"], :root[data-theme-tone="dark"] {
-    --mc-bg: #0d1117;
-    --mc-fg: #f1f0ea;
-    --mc-muted: #9c9ca8;
-    --mc-border: rgba(240, 240, 246, 0.12);
-    --mc-subtle: #151b23;
-    --mc-link: #73aaff;
-    --lane-factory: #c282d5;
-    --lane-commit-job: #7fa9f9;
-    --lane-visualization: #25d0c0;
-    --status-info: #468ee4;
-    --status-success: #37c36e;
-    --status-error: #eb4b2d;
-    --status-warning: #f0a028;
-    --status-queued: #a07deb;
-    --status-neutral: #9b9487;
+    --mc-bg: #0d1117; --mc-fg: #f1f0ea; --mc-muted: #9c9ca8; --mc-secondary: #b9b9c6;
+    --mc-border: rgba(240, 240, 246, 0.12); --mc-link: #73aaff;
+    --border-subtle: rgba(240, 240, 246, 0.08); --border-strong: rgba(240, 240, 246, 0.38);
+    --highlight: rgba(127, 169, 249, 0.16); --brand: #7fa9f9;
+    --lane-project: #c282d5; --lane-commit-job: #7fa9f9; --lane-visualization: #25d0c0;
+    --active-fg: #9b73f0; --active-solid: #825ae1; --success-fg: #30f284; --success-solid: #37c36e;
+    --error-fg: #fa826f; --error-solid: #eb4b2d; --warning-fg: #e8ba4c; --warning-solid: #f0a028;
+    --neutral-fg: #aca598; --neutral-solid: #9b9487; --canceled-fg: #a59b8a; --canceled-solid: #948876;
+    --queued-solid: #a07deb; --user-bg: #30f284; --user-fg: #1d5937;
+    --av2-fg: #30f284; --av2-bg: rgba(48, 242, 132, 0.16); --av2-border: rgba(48, 242, 132, 0.42);
+    --av3-fg: #ffa83d; --av3-bg: rgba(255, 168, 61, 0.16); --av3-border: rgba(255, 168, 61, 0.42);
+    --av4-fg: #e6399b; --av4-bg: rgba(230, 57, 155, 0.14); --av4-border: rgba(230, 57, 155, 0.4);
+    --av6-fg: #25d0c0; --av6-bg: rgba(37, 208, 192, 0.16); --av6-border: rgba(37, 208, 192, 0.42);
+    --av7-fg: #3e7bf6; --av7-bg: rgba(62, 123, 246, 0.16); --av7-border: rgba(62, 123, 246, 0.4);
   }
   :root {
     --surface: var(--background-color-default, var(--mc-bg));
     --text: var(--text-color-default, var(--mc-fg));
     --muted: var(--text-color-muted, var(--mc-muted));
+    --secondary: var(--mc-secondary);
     --border: var(--border-color-default, var(--mc-border));
-    --dot-y: 20px; /* the middle of a row's first line, where its dot sits */
+    --link: var(--text-color-link, var(--mc-link));
   }
+  * { box-sizing: border-box; }
   body {
     margin: 0;
     padding: 16px;
@@ -85,122 +97,139 @@
     font-size: 14px;
     line-height: 24px;
   }
-  h1 { margin: 0; font-size: 18px; line-height: 24px; font-weight: 500; overflow-wrap: anywhere; }
-  h2 { margin: 24px 0 8px; font-size: 16px; line-height: 24px; font-weight: 500; }
+  h1 { margin: 0; flex: 1; min-width: 0; font-size: 18px; line-height: 24px; font-weight: 500; overflow-wrap: anywhere; }
+  h2 { margin: 24px 0 8px; font-size: 14px; line-height: 24px; font-weight: 600; }
   p { margin: 0; }
   code { font-family: "Geist Mono", var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; }
-  a { color: var(--text-color-link, var(--mc-link)); }
+  a { color: var(--link); }
   ul, ol { list-style: none; margin: 0; padding: 0; }
-  button {
-    font: inherit;
-    font-size: 12px;
-    line-height: 20px;
-    color: inherit;
-    background: transparent;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 0 8px;
-    cursor: pointer;
-  }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
   button:disabled { cursor: default; opacity: 0.6; }
-  button:focus-visible, summary:focus-visible, a:focus-visible {
-    outline: 2px solid var(--color-focus-outline, var(--status-info));
+  button:focus-visible, a:focus-visible, summary:focus-visible {
+    outline: 2px solid var(--color-focus-outline, var(--brand));
     outline-offset: 2px;
   }
   summary { cursor: pointer; color: var(--muted); }
   .muted { color: var(--muted); }
+  .secondary { color: var(--secondary); }
   .small { font-size: 12px; line-height: 18px; }
-  .top { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+  .link { color: var(--link); }
+  .bad { color: var(--error-fg); }
+  .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+  .line { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: center; }
+  .boxed {
+    font-size: 12px; line-height: 20px; padding: 0 8px; border-radius: 4px; border: 1px solid var(--border);
+  }
+
+  /* The head: the changeset is the page, so its name appears once, here. */
+  .top { display: flex; gap: 12px; align-items: flex-start; }
+  .read { display: inline-flex; align-items: center; gap: 6px; margin-top: 3px; white-space: nowrap; }
+  #refresh {
+    display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px;
+    border: 1px solid var(--border); border-radius: 4px; color: var(--secondary);
+  }
+  #refresh svg { width: 14px; height: 14px; }
+  .meta { margin-top: 2px; }
+  .prompt { margin-top: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
   .error {
     margin: 12px 0;
     padding: 8px 12px;
     border-radius: 8px;
-    color: var(--status-error);
-    border: 1px solid var(--status-error);
-    background: color-mix(in srgb, var(--status-error) 8%, transparent);
+    color: var(--error-fg);
+    border: 1px solid var(--error-solid);
     white-space: pre-wrap;
   }
-  .line { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: center; }
-  .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
-  /* Status glyphs, as moderne-ui's: queued a hollow dot, running a spinner, the rest filled icons. */
+  /* Who is watching: Copilot sessions attached to the changeset, outside the team. */
+  .watching { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 16px 0 0; }
+  .watcher { display: inline-flex; align-items: center; gap: 6px; }
+
+  .avatar {
+    display: inline-flex; align-items: center; justify-content: center; flex: none;
+    width: 20px; height: 20px; border-radius: 50%; font-size: 10px; line-height: 1; font-weight: 600;
+    background: var(--av-bg); color: var(--av-fg); border: 1px solid var(--av-border);
+  }
+  .avatar.big { width: 24px; height: 24px; font-size: 11px; }
+  .avatar.person { --av-bg: var(--user-bg); --av-fg: var(--user-fg); --av-border: transparent; }
+
+  /* Status glyphs: queued a hollow dot, running a spinner in the active colour, the rest filled icons. */
   .glyph { display: inline-flex; flex: none; width: 14px; height: 14px; }
-  .glyph.queued { box-sizing: border-box; border-radius: 50%; border: 1.5px solid var(--status-queued); }
-  .glyph.running { box-sizing: border-box; border-radius: 50%; border: 2px solid var(--status-info); border-right-color: transparent; animation: spin 0.9s linear infinite; }
+  .glyph.running { border-radius: 50%; border: 2px solid var(--active-solid); border-right-color: transparent; animation: spin 0.9s linear infinite; }
+  .glyph.queued { border-radius: 50%; border: 1.5px solid var(--queued-solid); }
+  .glyph.none { visibility: hidden; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) {
-    .glyph.running { animation: none; border-right-color: var(--status-info); background: linear-gradient(to right, var(--status-info) 50%, transparent 50%); }
-  }
-  .chip {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    height: 20px;
-    padding: 0 6px;
-    border-radius: 4px;
-    font-size: 12px;
-    line-height: 20px;
-    color: var(--muted);
-    border: 1px solid var(--border);
-    background: transparent;
-    white-space: nowrap;
-  }
-  .chip.project {
-    color: var(--lane-factory);
-    border-color: var(--lane-factory);
-    background: color-mix(in srgb, var(--lane-factory) 8%, transparent);
-  }
-  .chip.project:hover { background: color-mix(in srgb, var(--lane-factory) 16%, transparent); }
+  @media (prefers-reduced-motion: reduce) { .glyph.running { animation: none; } }
+  .state { font-size: 12px; line-height: 18px; font-weight: 500; white-space: nowrap; }
+  .working { color: var(--active-fg); }
+  .idle, .away, .neutral { color: var(--neutral-fg); }
+  .stalled { color: var(--warning-fg); }
+  .succeeded { color: var(--success-fg); }
+  .canceled { color: var(--canceled-fg); }
+  .failed { color: var(--error-fg); }
 
-  /* The Activity tree. Each lane is 24px wide; a row's dot is 10px in a 16px ring, its lines 1.2px,
-     painted in the colour of the lane they lead to, with 5px corners. The lane cells stretch to
-     their row, so the lines run on into the rows above and below whatever a row holds. */
-  .tree { border-top: 1px solid var(--border); }
-  .row { display: flex; align-items: stretch; }
-  .lane { position: relative; flex: none; width: 24px; }
-  .lane > span { position: absolute; box-sizing: border-box; }
-  .lane .top { left: 11.4px; width: 1.2px; top: 0; height: calc(var(--dot-y) - var(--gap)); background: var(--c); }
-  .lane .bottom { left: 11.4px; width: 1.2px; top: calc(var(--dot-y) + var(--gap)); bottom: 0; background: var(--c); }
-  .lane .left { left: 0; width: calc(12px - var(--gap)); top: calc(var(--dot-y) - 0.6px); height: 1.2px; background: var(--c); }
-  .lane .right { left: calc(12px + var(--gap)); right: 0; top: calc(var(--dot-y) - 0.6px); height: 1.2px; background: var(--c); }
-  .lane .corner {
-    left: 0; width: 12.6px; top: calc(var(--dot-y) - 0.6px); bottom: 0;
-    border-top: 1.2px solid var(--c); border-right: 1.2px solid var(--c); border-top-right-radius: 5px;
+  /* The grid. Each row is display: contents, so its cells line up in the grid's columns. */
+  .grid { display: grid; margin-top: 16px; border-top: 1px solid var(--border); }
+  .r { display: contents; }
+  .r > * { position: relative; border-bottom: 1px solid var(--border-subtle); min-width: 0; }
+  .r.head > * { border-bottom-color: var(--border); }
+  .head .label { display: flex; align-items: flex-end; padding: 0 0 8px; }
+  .agent-head {
+    display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%;
+    padding: 8px 2px 8px; text-align: center;
   }
-  .lane .ring {
-    left: 4px; top: calc(var(--dot-y) - 8px); width: 16px; height: 16px; border-radius: 50%;
-    background: var(--surface); border: 1.2px solid var(--border);
-  }
-  .lane .dot { left: 7px; top: calc(var(--dot-y) - 5px); width: 10px; height: 10px; border-radius: 50%; background: var(--c); }
-  .lane .dot.queued { background: var(--surface); border: 1.2px solid var(--c); }
-  .lane .dot.running { background: linear-gradient(to right, var(--c) 50%, var(--surface) 50%); border: 1.2px solid var(--c); }
-  .head .lane { height: 32px; --dot-y: 16px; }
-  .head .cell { padding: 4px 0 4px 8px; }
-  .cell { flex: 1; min-width: 0; padding: 8px 0 8px 8px; border-bottom: 1px solid var(--border); }
-  .cell > .line { align-items: flex-start; }
-  .cell > .line > .glyph { margin-top: 5px; }
-  .cell > .line > .chip { margin-top: 2px; }
-  .name { font-weight: 500; overflow-wrap: anywhere; }
-  .rows-of > li + li { margin-top: 2px; }
+  .agent-head .who { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; font-weight: 500; }
+  .agent-head .sub { font-size: 10px; line-height: 12px; white-space: nowrap; }
+  .sel { background: var(--highlight); }
+  .head .sel { border-top-left-radius: 8px; border-top-right-radius: 8px; }
+  .r:last-child .sel { border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }
+  .left { padding: 9px 12px 10px 0; }
+  .left .title { display: flex; gap: 8px; align-items: flex-start; }
+  .left .title > .glyph, .left .title > .kind { margin-top: 5px; }
+  .left .name { font-weight: 500; overflow-wrap: anywhere; }
+  .left .sub-line { margin-left: 22px; }
+  .ordinal { font-family: "Geist Mono", var(--font-mono, ui-monospace, monospace); font-size: 12px; color: var(--muted); font-weight: 400; }
+  .job .left { padding: 4px 12px 5px 22px; }
+  .job .left .title > .kind { margin-top: 5px; }
+  .kind { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
+  .kind.project { width: 14px; height: 14px; border: 2px solid var(--c); background: transparent; }
+  .kind.folded { width: 14px; height: 14px; border-radius: 3px; border: 1.2px solid var(--border-strong); background: none; position: relative; }
+  .kind.folded::before, .kind.folded::after { content: ""; position: absolute; background: var(--secondary); left: 50%; top: 50%; transform: translate(-50%, -50%); }
+  .kind.folded::before { width: 6px; height: 1.2px; }
+  .kind.folded::after { width: 1.2px; height: 6px; }
 
-  .card {
-    padding: 10px 12px;
-    margin: 8px 0;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-  }
-  .state { font-size: 12px; font-weight: 600; white-space: nowrap; }
-  .ok { color: var(--status-success); }
-  .bad { color: var(--status-error); }
-  .warn { color: var(--status-warning); }
-  .run { color: var(--status-info); }
-  .neutral { color: var(--status-neutral); }
+  /* An agent's cell: a faint line from its first changeset to its last, and a mark where it has a session. */
+  .cell { --y: 21px; }
+  .job .cell { --y: 15px; }
+  .cell > .up, .cell > .down { position: absolute; left: calc(50% - 1px); width: 2px; background: var(--ac); opacity: 0.35; }
+  .cell > .up { top: 0; height: var(--y); }
+  .cell > .down { top: var(--y); bottom: -1px; }
+  .mark { position: absolute; left: 50%; top: var(--y); transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 2px; }
+  .mark .on { width: 12px; height: 12px; border-radius: 50%; background: var(--ac); box-shadow: 0 0 0 3px var(--surface); }
+  .mark .on.goal { width: 14px; height: 14px; border: 3px solid var(--surface); outline: 2px solid var(--ac); box-shadow: none; }
+  .mark .on.away { background: var(--surface); border: 2px solid var(--ac); }
+  .mark .glyph { box-shadow: 0 0 0 3px var(--surface); border-radius: 50%; }
+  .sel .mark .on, .sel .mark .glyph { box-shadow: 0 0 0 3px transparent; }
+  .mark .count { font-size: 10px; line-height: 12px; color: var(--muted); font-weight: 500; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; margin-top: 8px; }
+  .legend span { display: inline-flex; gap: 5px; align-items: center; }
+  .legend .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
+
+  /* What each agent is doing. */
+  .agents { margin-top: 16px; display: grid; gap: 2px; }
+  .agents li { display: grid; grid-template-columns: 24px 1fr; gap: 0 10px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
+  .agents li.sel { background: var(--highlight); }
+  .agents .who { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+  .agents .name { font-weight: 500; }
+  .agents .avatar { margin-top: 2px; }
+
+  .pulls { margin: 4px 0 2px; }
+  .pulls li + li { margin-top: 2px; }
   .message + .message { margin-top: 10px; }
   .clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; }
   .full { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 4px; }
   details.long > summary { list-style: none; color: inherit; }
   details.long > summary::-webkit-details-marker { display: none; }
-  .toggle { color: var(--text-color-link, var(--mc-link)); font-size: 12px; }
+  .toggle { color: var(--link); font-size: 12px; }
   details.long .less, details.long[open] .more, details.long[open] > summary .clamp { display: none; }
   details.long[open] .less { display: inline; }
 </style>
@@ -208,9 +237,10 @@
 <body>
 <div class="top">
   <h1 id="title">Moderne changeset</h1>
-  <button id="refresh" type="button">Refresh</button>
+  <span class="read small muted"><span id="status" role="status">Reading the changeset from Moderne…</span>
+    <button id="refresh" type="button" aria-label="Read again" title="Read again"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.6-3.7"/><path d="M13 2.5v3h-3"/></svg></button></span>
 </div>
-<p id="status" class="muted small" role="status">Reading the changeset from Moderne…</p>
+<p id="meta" class="meta small muted"></p>
 <p id="error" class="error" hidden></p>
 <main id="main"></main>
 <script>
@@ -220,13 +250,17 @@
 const RUNNING_MS = 10_000;
 const IDLE_MS = 30_000;
 const MESSAGES_READ = 100; // the changeset query reads the board's first 100 messages
+const NEWEST_SHOWN = 8; // changesets under this one shown before the older ones fold into one row
+const COLUMN_WIDTH = 52;
+const NAMES_WIDTH = 280; // the room the changeset names keep before agents take columns
 
 const $ = (id) => document.getElementById(id);
 let last = null; // the last answer that held data, kept on screen when a read fails
 let reading = false;
 let timer = null;
-const openKeys = new Set(); // details the reader opened, kept open across reads
-const collapsed = new Set(); // projects whose changesets the reader folded away
+const openKeys = new Set(); // what the reader opened, kept open across reads
+let picked = null; // the agent whose column the reader picked
+let unfolded = false; // whether the older changesets are shown
 const pulls = new Map(); // commit job id -> its pull requests, read when asked
 
 // Builds an element from text only, never from HTML, since everything shown comes from Moderne.
@@ -248,6 +282,12 @@ function details(key, summary, ...content) {
   const el = h("details", { open: openKeys.has(key) }, h("summary", null, summary), ...content);
   el.addEventListener("toggle", () => (el.open ? openKeys.add(key) : openKeys.delete(key)));
   return el;
+}
+
+function toggle(key) {
+  if (openKeys.has(key)) openKeys.delete(key);
+  else openKeys.add(key);
+  render();
 }
 
 function link(href, text) {
@@ -287,7 +327,7 @@ function duration(iso) {
 }
 
 function elapsed(from, to) {
-  const minutes = Math.round((Date.parse(to) - Date.parse(from)) / 60000);
+  const minutes = Math.round((Date.parse(to || new Date().toISOString()) - Date.parse(from)) / 60000);
   if (!(minutes >= 0)) return null;
   return minutes < 60 ? `${minutes} min` : minutes < 2880 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes / 1440)} days`;
 }
@@ -316,6 +356,7 @@ const STATE_WORD = {
   ERROR: "Error", PARTIALLY_FAILED: "Completed", NO_CHANGES: "No changes",
 };
 const JOB_WORD = { FINISHED: "Completed", PARTIALLY_FAILED: "Completed", NO_CHANGES: "No changes", ERROR: "Failed" };
+const TYPE_WORD = { "recipe-run": "Recipe run", search: "Search", revision: "Revision" };
 
 // A revision landed and has nothing in progress, so it has no state.
 function changesetState(node) {
@@ -324,20 +365,25 @@ function changesetState(node) {
   return undefined;
 }
 
+function typeOf(node) {
+  if (node.__typename.startsWith("OrganizationRecipeRun")) return "recipe-run";
+  return node.__typename === "OrganizationSearch" ? "search" : "revision";
+}
+
 const SVG = "http://www.w3.org/2000/svg";
 const GLYPH = {
-  FINISHED: ["--status-success", "M4.6 8.3 7 10.6 11.4 5.7"],
-  NO_CHANGES: ["--status-neutral", "M5 8h6"],
-  CANCELED: ["--status-neutral", "M5.6 10.4 10.4 5.6"],
-  PARTIALLY_FAILED: ["--status-warning", "M8 4.6v4.2M8 11.2v.1"],
-  ERROR: ["--status-error", "M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8"],
+  FINISHED: ["--success-solid", "M4.6 8.3 7 10.6 11.4 5.7"],
+  NO_CHANGES: ["--neutral-solid", "M5 8h6"],
+  CANCELED: ["--canceled-solid", "M5.6 10.4 10.4 5.6"],
+  PARTIALLY_FAILED: ["--warning-solid", "M8 4.6v4.2M8 11.2v.1"],
+  ERROR: ["--error-solid", "M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8"],
 };
 
 function glyph(state, word) {
   if (state === "RUNNING" || state === "SYNCING") return h("span", { class: "glyph running", role: "img", "aria-label": word, title: word });
   if (state === "QUEUED") return h("span", { class: "glyph queued", role: "img", "aria-label": word, title: word });
   const known = GLYPH[state];
-  if (!known) return null;
+  if (!known) return h("span", { class: "glyph none", "aria-hidden": "true" });
   const svg = document.createElementNS(SVG, "svg");
   svg.setAttribute("viewBox", "0 0 16 16");
   svg.setAttribute("class", "glyph");
@@ -361,143 +407,113 @@ function glyph(state, word) {
   return svg;
 }
 
-// A job's dot reports how it went; a changeset's only whether it is still going or stopped short.
-function dotStatusOf(state) {
-  return state === "RUNNING" || state === "SYNCING" ? "running" : state === "QUEUED" ? "queued" : undefined;
-}
-
 // --- agents -------------------------------------------------------------------------------------
 
-// What a session is when it signed no name: the goal for `<agent> chat`, an attached session
-// for `<agent> attach`. Numbered only when the changeset has more than one of a kind.
-function kindOfAgent(agent) {
-  return /\battach$/.test(agent?.tool || "") ? "Attached session" : /\bchat$/.test(agent?.tool || "") ? "Goal" : "Agent";
-}
-
-function agentLabel(agent, agents) {
-  if (agent.name) return agent.name;
-  const kind = kindOfAgent(agent);
-  const alike = (agents || [agent]).filter((a) => !a.name && kindOfAgent(a) === kind);
-  return alike.length > 1 ? `${kind} ${alike.findIndex((a) => a.id === agent.id) + 1}` : kind;
-}
-
-// An away session's process stopped, and Moderne keeps its messages until it is picked up again.
-const AGENT_STATUS = {
-  RUNNING: ["Running", "run"], AWAY: ["Away", "neutral"], SUCCEEDED: ["Succeeded", "ok"], FAILED: ["Failed", "bad"],
-  CANCELED: ["Canceled", "neutral"],
-};
-
-// A status this page does not know reads as Moderne names it, in the neutral color.
-function agentStatusOf(agent) {
-  const status = agent?.status;
-  if (typeof status === "string" && Object.hasOwn(AGENT_STATUS, status)) return AGENT_STATUS[status];
-  const word = typeof status === "string" && status ? status.charAt(0) + status.slice(1).toLowerCase().replaceAll("_", " ") : "Unknown";
-  return [word, "neutral"];
-}
-
-function agentStatus(agent) {
-  const [text, tone] = agentStatusOf(agent);
-  return h("span", { class: `state ${tone}` }, text);
-}
+// A session `<agent> attach` opened is someone watching from Copilot, not one of the team.
+const watches = (session) => /\battach$/.test(session?.tool || "");
+const chats = (session) => /\bchat$/.test(session?.tool || "");
+const toolWord = (tool) => (tool || "agent").trim().split(/\s+/)[0];
 
 function person(user) {
   return user?.username || user?.email || "Someone";
 }
 
-function instructionOf(instruction, agentId) {
-  if (!instruction) return null;
-  const where = instruction.error ? h("span", { class: "bad" }, `not delivered: ${instruction.error}`)
-    : instruction.consumedAt ? ["taken in ", time(instruction.consumedAt)]
-    : instruction.deliveredAt ? ["delivered ", time(instruction.deliveredAt)]
-    : ["waiting since ", time(instruction.queuedAt)];
-  const kind = instruction.kind === "STOP" ? "stop" : "message";
-  return h("div", { class: "small" },
-    h("div", { class: "muted" }, joined(`Last ${kind} from ${person(instruction.user)}`, ["sent ", time(instruction.queuedAt)], where)),
-    longText(`instruction ${agentId}`, instruction.text));
+// The design system's initials palette, without its purples, which mean "running" here.
+const PALETTE = [7, 2, 3, 6, 4];
+function colourOf(key) {
+  let hash = 5381;
+  for (const c of key) hash = ((hash << 5) + hash + c.codePointAt(0)) | 0;
+  return PALETTE[Math.abs(hash) % PALETTE.length];
 }
 
-function agentCard(agent, agents) {
-  const heartbeat = agent.heartbeat;
-  const end = agent.finishedAt;
-  const timing = agent.status === "RUNNING" ? [`running for ${elapsed(agent.startedAt, new Date().toISOString())}`, ["heard ", time(agent.seenAt)]]
-    : agent.status === "AWAY" && agent.seenAt ? [["last heard ", time(agent.seenAt)]]
-    : agent.status === "CANCELED" && end ? [["last heard ", time(end)]]
-    : end ? [["ended ", time(end)], `after ${elapsed(agent.startedAt, end)}`] : [];
-  const doing = heartbeat?.currentOperation;
-  return h("li", { class: "card" },
-    h("div", { class: "line" }, h("strong", { class: "grow name" }, agentLabel(agent, agents)), agentStatus(agent)),
-    h("div", { class: "muted small" }, joined(agent.tool, person(agent.user), ...timing, plural(agent.revisions?.length || 0, "push", "pushes"))),
-    heartbeat && agent.status === "RUNNING" ? h("div", { class: "muted small" }, joined(
-      heartbeat.state && heartbeat.state.toLowerCase(),
-      heartbeat.stateDetail,
-      heartbeat.lastProgressAt && ["progress ", time(heartbeat.lastProgressAt)],
-      heartbeat.model && `${heartbeat.model}${heartbeat.effort ? `, ${heartbeat.effort} effort` : ""}`,
-      heartbeat.host && `on ${heartbeat.host}`)) : null,
-    doing && agent.status === "RUNNING" ? h("div", { class: "small" }, "Doing ", h("code", null, doing.command || doing.name), doing.startedAt ? [" since ", time(doing.startedAt)] : null) : null,
-    instructionOf(agent.lastInstruction, agent.id),
-    agent.prompt ? details(`prompt ${agent.id}`, "Prompt", h("div", { class: "full small" }, agent.prompt)) : null);
+function avatar(text, colour, big) {
+  const style = colour ? `--av-bg: var(--av${colour}-bg); --av-fg: var(--av${colour}-fg); --av-border: var(--av${colour}-border)` : null;
+  return h("span", { class: `avatar${big ? " big" : ""}${colour ? "" : " person"}`, style, "aria-hidden": "true" }, text);
 }
 
-// --- the Activity tree --------------------------------------------------------------------------
+function initialsOf(agent) {
+  if (agent.name) return [...agent.name.trim()][0]?.toUpperCase() || "?";
+  const word = toolWord(agent.tool);
+  return { codex: "cx", copilot: "cp", claude: "cl" }[word] || word.slice(0, 2);
+}
 
-const LANES = ["factory", "changeset", "commit-job", "visualization"];
-const LANE_LABEL = { factory: "Project", changeset: "Changeset", "commit-job": "Commit job", visualization: "Data Table and Visualization" };
-const TYPE_LABEL = {
-  factory: "Project", "recipe-run": "Changeset", revision: "Revision", search: "Search",
-  "commit-job": "Commit job", visualization: "Visualization", "data-table": "Data table",
+function personInitials(user) {
+  const name = (user?.username || "").trim();
+  if (name.includes(" ")) return name.split(/\s+/).slice(0, 2).map((w) => [...w][0]).join("").toUpperCase();
+  return ([...(name || user?.email || "?")][0] || "?").toUpperCase();
+}
+
+// Every session on this changeset and the ones under it, the team's grouped into agents: one per
+// signed name, since an agent signs the same name on each changeset it joins, and one per session
+// that signed none.
+function teamOf(root, children) {
+  const sessions = [
+    ...(root.review?.agents || []).map((s) => ({ ...s, on: root.id, onRoot: true })),
+    ...children.flatMap(({ node }) => (node.review?.agents || []).map((s) => ({ ...s, on: node.id, onRoot: false }))),
+  ];
+  const byKey = new Map();
+  for (const s of sessions.filter((s) => !watches(s))) {
+    const key = s.name ? `name ${s.name}` : `session ${s.id}`;
+    if (!byKey.has(key)) byKey.set(key, { key, name: s.name, sessions: [] });
+    byKey.get(key).sessions.push(s);
+  }
+  const agents = [...byKey.values()].map(describe)
+    .sort((a, b) => b.goal - a.goal || Date.parse(a.startedAt) - Date.parse(b.startedAt));
+  // Colours go in the order agents joined, so two agents share one only past the palette's length,
+  // and an agent keeps its colour as others join after it.
+  agents.forEach((a, i) => (a.colour = PALETTE[i % PALETTE.length]));
+  label(agents);
+  return { agents, watchers: sessions.filter(watches) };
+}
+
+// An agent is as its running session says, else its away one, else its newest.
+function describe(agent) {
+  const newest = (list) => list.slice().sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
+  const now = newest(agent.sessions.filter((s) => s.status === "RUNNING"))
+    || newest(agent.sessions.filter((s) => s.status === "AWAY")) || newest(agent.sessions);
+  return {
+    ...agent, now,
+    goal: agent.sessions.some((s) => s.onRoot && chats(s)),
+    tool: now.tool, status: now.status,
+    startedAt: agent.sessions.map((s) => s.startedAt).sort()[0],
+  };
+}
+
+// An agent that signed no name goes by what it is: the goal, or the tool it runs in, numbered
+// when several are alike.
+function label(agents) {
+  const base = (a) => a.name || (a.goal ? "Goal" : toolWord(a.tool));
+  const total = new Map();
+  agents.forEach((a) => total.set(base(a), (total.get(base(a)) || 0) + 1));
+  const seen = new Map();
+  for (const a of agents) {
+    const b = base(a);
+    if (a.name || total.get(b) === 1) a.label = b;
+    else {
+      seen.set(b, (seen.get(b) || 0) + 1);
+      a.label = `${b} ${seen.get(b)}`;
+    }
+  }
+}
+
+const AGENT_STATE = {
+  STARTING: ["Starting", "working"], IDLE: ["Idle", "idle"], WORKING: ["Working", "working"],
+  STALLED: ["Stalled", "stalled"], STOPPING: ["Stopping", "idle"],
+};
+const AGENT_STATUS = {
+  RUNNING: ["Running", "working"], AWAY: ["Away", "away"], SUCCEEDED: ["Succeeded", "succeeded"],
+  FAILED: ["Failed", "failed"], CANCELED: ["Canceled", "canceled"],
 };
 
-// What each row draws in the lanes, as moderne-ui's activity-scene.helpers lays it out. Each line
-// names the lane whose colour paints it.
-const BLANK = {};
-const THROUGH = { top: "changeset", bottom: "changeset" };
-
-// A project's row: its dot, fanning out to its changesets. When the project has commit jobs or
-// exports of its own, its line also runs on to them, as a changeset's does.
-function projectLanes(fansOut, hasCommitJob, hasThird) {
-  const own = hasCommitJob ? "commit-job" : hasThird ? "visualization" : undefined;
-  return [
-    { dot: true, right: fansOut ? "changeset" : own },
-    { corner: fansOut ? "changeset" : undefined, left: own, right: own },
-    ...ownJobLanes(hasCommitJob, hasThird),
-  ];
+// A status this page does not know reads as Moderne names it, in the neutral colour.
+function stateOf(agent) {
+  if (agent.status === "RUNNING" && Object.hasOwn(AGENT_STATE, agent.now.heartbeat?.state || "")) return AGENT_STATE[agent.now.heartbeat.state];
+  if (Object.hasOwn(AGENT_STATUS, agent.status || "")) return AGENT_STATUS[agent.status];
+  const word = typeof agent.status === "string" && agent.status ? agent.status.charAt(0) + agent.status.slice(1).toLowerCase().replaceAll("_", " ") : "Unknown";
+  return [word, "neutral"];
 }
 
-function ownJobLanes(hasCommitJob, hasThird) {
-  const commitJob = hasCommitJob && hasThird ? { corner: "commit-job", left: "visualization", right: "visualization" }
-    : hasCommitJob ? { corner: "commit-job" }
-    : hasThird ? { left: "visualization", right: "visualization" } : BLANK;
-  return [commitJob, hasThird ? { corner: "visualization" } : BLANK];
-}
-
-function changesetLanes(hasCommitJob, hasThird, placement) {
-  const changeset = { dot: true };
-  if (placement) {
-    changeset.top = "changeset";
-    if (placement.continuesBelow) changeset.bottom = "changeset";
-  }
-  if (hasCommitJob) changeset.right = "commit-job";
-  else if (hasThird) changeset.right = "visualization";
-  return [BLANK, changeset, ...ownJobLanes(hasCommitJob, hasThird)];
-}
-
-function commitJobLanes(isLast, hasThird, placement) {
-  return [
-    BLANK,
-    placement?.continuesBelow ? THROUGH : BLANK,
-    isLast ? { dot: true, top: "commit-job" } : { dot: true, top: "commit-job", bottom: "commit-job" },
-    hasThird ? { top: "visualization", bottom: "visualization" } : BLANK,
-  ];
-}
-
-function thirdLanes(isLast, placement) {
-  return [
-    BLANK,
-    placement?.continuesBelow ? THROUGH : BLANK,
-    BLANK,
-    isLast ? { dot: true, top: "visualization" } : { dot: true, top: "visualization", bottom: "visualization" },
-  ];
-}
+// --- rows ---------------------------------------------------------------------------------------
 
 function commitState(commit) {
   const kind = commit.__typename.slice("OrganizationCommit".length);
@@ -519,171 +535,267 @@ function commitStatus(commit, state) {
   return JOB_WORD[state] || STATE_WORD[state];
 }
 
-// The rows that follow a changeset: its commit jobs, then its visualizations and exported data
-// tables in the order they started.
-function jobRows(node, context) {
+// The rows under a changeset: its commit jobs, then its visualizations and exported data tables
+// in the order they started.
+function jobRows(node) {
   const commitJobs = (node.commits?.edges || []).map(({ node: commit }) => {
     const state = commitState(commit);
     return {
-      key: commit.id, type: "commit-job", state, status: commitStatus(commit, state), name: commit.message || "Commit job",
-      verb: "started", user: commit.user || context.user, at: commit.startedAt || commit.finishedAt || context.at,
-      commit, changesetId: node.id,
+      type: "job", lane: "commit-job", kind: "Commit job", key: commit.id, state, status: commitStatus(commit, state),
+      name: commit.message || "Commit job", at: commit.startedAt || commit.finishedAt, commit, changesetId: node.id,
     };
   });
   const visualizations = (node.visualizations?.edges || []).map((e) => e.node)
     .filter((v) => v.__typename !== "VisualizationAvailable")
     .map((v) => {
       const state = { VisualizationProcessing: "RUNNING", VisualizationFinished: "FINISHED", VisualizationError: "ERROR" }[v.__typename];
-      return {
-        key: v.id, type: "visualization", state, status: JOB_WORD[state] || STATE_WORD[state], name: v.descriptor?.displayName || "Visualization",
-        verb: "started", user: v.user || context.user, at: v.startedAt || context.at,
-      };
+      return { type: "job", lane: "visualization", kind: "Visualization", key: v.id, state, status: JOB_WORD[state] || STATE_WORD[state],
+        name: v.descriptor?.displayName || "Visualization", at: v.startedAt };
     });
   const exports = (node.exports?.edges || []).map((e) => e.node).filter((t) => t.id).map((t) => {
     const state = { DataTableQueued: "QUEUED", DataTableProcessing: "RUNNING", DataTableFinished: "FINISHED" }[t.__typename];
-    return {
-      key: t.id, type: "data-table", state, status: JOB_WORD[state] || STATE_WORD[state],
-      name: t.instanceName || t.dataTable?.name?.split(".").at(-1) || "Data table",
-      verb: "downloaded", user: t.user || context.user, at: t.queuedAt || t.startedAt || t.finishedAt || context.at,
-    };
+    return { type: "job", lane: "visualization", kind: "Data table download", key: t.id, state, status: JOB_WORD[state] || STATE_WORD[state],
+      name: t.instanceName || t.dataTable?.name?.split(".").at(-1) || "Data table", at: t.queuedAt || t.startedAt || t.finishedAt };
   });
-  const third = [...visualizations, ...exports].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  return { commitJobs, third };
+  return [...commitJobs, ...[...visualizations, ...exports].sort((a, b) => Date.parse(a.at) - Date.parse(b.at))];
 }
 
-function typeOf(node) {
-  if (node.__typename.startsWith("OrganizationRecipeRun")) return "recipe-run";
-  return node.__typename === "OrganizationSearch" ? "search" : "revision";
+// The changeset, its jobs, then the changesets under it, newest first, each with its jobs. Past the
+// newest few, the older ones fold into one row; so do those the read did not reach.
+function rowsOf(edge, children, count) {
+  const root = edge.node;
+  const rows = [{ type: "root", key: root.id, node: root, org: edge.organization }, ...jobRows(root)];
+  const folds = !unfolded && children.length > NEWEST_SHOWN + 2;
+  const shown = folds ? children.slice(0, NEWEST_SHOWN) : children;
+  for (const { node, organization } of shown) {
+    rows.push({ type: "changeset", key: node.id, node, org: organization }, ...jobRows(node));
+  }
+  const older = folds ? children.slice(NEWEST_SHOWN).map((e) => e.node) : [];
+  const unread = Math.max(0, (count || 0) - children.length);
+  if (older.length || unread) rows.push({ type: "folded", key: "older", nodes: older, ids: new Set(older.map((n) => n.id)), unread });
+  return rows;
 }
 
-// A changeset's row, then its jobs, as moderne-ui's layOut does. Under a project, the changeset
-// lane carries the project's line past them to the next changeset.
-function changesetRows(node, org, placement) {
-  const state = changesetState(node);
-  const context = { user: node.user, at: node.createdAt };
-  const { commitJobs, third } = jobRows(node, context);
-  const row = {
-    key: node.id, type: typeOf(node), state, status: state && STATE_WORD[state], name: node.name, node, org,
-    verb: "started", user: node.user, at: node.createdAt, updated: node.lastUpdatedAt,
-    lanes: changesetLanes(commitJobs.length > 0, third.length > 0, placement),
-  };
+// Runs of the same recipe can't be told apart by name, so they are numbered, oldest first; only when
+// the read reached every changeset under this one, or the numbers would be wrong.
+function ordinalsOf(children, complete) {
+  const ordinals = new Map();
+  if (!complete) return ordinals;
+  const byName = new Map();
+  for (const { node } of [...children].reverse()) byName.set(node.name, [...(byName.get(node.name) || []), node.id]);
+  for (const ids of byName.values()) if (ids.length > 1) ids.forEach((id, i) => ordinals.set(id, i + 1));
+  return ordinals;
+}
+
+function sessionsIn(agent, row) {
+  if (row.type === "folded") return agent.sessions.filter((s) => row.ids.has(s.on));
+  if (row.type === "job") return [];
+  return agent.sessions.filter((s) => s.on === row.key);
+}
+
+const AGENT_GLYPH = { SUCCEEDED: "FINISHED", CANCELED: "CANCELED", FAILED: "ERROR" };
+
+// The mark an agent's sessions make on one row: a dot while one runs, a ring while one is away, else
+// how the newest ended.
+function markOf(agent, sessions, row) {
+  if (!sessions.length) return null;
+  const count = sessions.length > 1 ? h("span", { class: "count" }, `×${sessions.length}`) : null;
+  const where = row.type === "root" ? "this changeset" : row.type === "folded" ? "older changesets" : "this changeset";
+  const running = sessions.some((s) => s.status === "RUNNING");
+  const away = !running && sessions.some((s) => s.status === "AWAY");
+  if (running || away) {
+    const word = `${agent.label} ${running ? "is on" : "is away from"} ${where}`;
+    return h("span", { class: "mark", title: word, role: "img", "aria-label": word },
+      h("span", { class: `on${running && agent.goal && row.type === "root" ? " goal" : ""}${away ? " away" : ""}` }), count);
+  }
+  const newest = sessions.slice().sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
+  const [word] = AGENT_STATUS[newest.status] || [newest.status];
+  return h("span", { class: "mark" }, glyph(AGENT_GLYPH[newest.status] || "NO_CHANGES", `${agent.label}: ${String(word).toLowerCase()} on ${where}`), count);
+}
+
+// --- the grid -----------------------------------------------------------------------------------
+
+function pick(key) {
+  picked = picked === key ? null : key;
+  render();
+}
+
+function nameOf(row, ordinals) {
+  const n = ordinals.get(row.key);
+  // Names are Markdown, as moderne-ui renders them; only `code` is kept.
+  const name = row.node.__typename === "OrganizationSearch" ? row.node.name
+    : String(row.node.name).split("`").map((part, i) => (i % 2 ? h("code", null, part) : part));
+  return [name, n ? [" ", h("span", { class: "ordinal" }, `#${n}`)] : null];
+}
+
+function saved(node) {
+  const text = duration((node.totals || node.runningTotals)?.timeSavings);
+  return text && `${text} saved`;
+}
+
+function leftOf(row, ctx) {
+  if (row.type === "root") {
+    const node = row.node;
+    const state = changesetState(node);
+    const under = Math.max(ctx.count, node.childCount || 0);
+    return h("div", null,
+      h("div", { class: "title" }, h("span", { class: "kind project", style: "--c: var(--lane-project)" }),
+        h("span", { class: "name grow" }, under ? "The project itself" : "This changeset")),
+      h("div", { class: "sub-line small muted" }, joined(
+        TYPE_WORD[typeOf(node)] + (state && state !== "FINISHED" ? `, ${STATE_WORD[state].toLowerCase()}` : ""),
+        ctx.agents.some((a) => a.goal) ? "where the goal works" : null,
+        saved(node),
+        under ? `${plural(under, "changeset")} under it` : null)),
+      node.error ? h("div", { class: "sub-line small bad" }, node.error) : null);
+  }
+  if (row.type === "changeset") {
+    const node = row.node;
+    const state = changesetState(node);
+    const by = person(node.user) !== person(ctx.root.user) ? person(node.user) : null;
+    const updated = node.lastUpdatedAt && ago(node.lastUpdatedAt) !== ago(node.createdAt) &&
+      Date.parse(node.lastUpdatedAt) - Date.parse(node.createdAt) >= 60_000 ? ["updated ", time(node.lastUpdatedAt)] : null;
+    return h("div", null,
+      h("div", { class: "title" }, glyph(state, state && STATE_WORD[state]), h("span", { class: "name grow" }, nameOf(row, ctx.ordinals))),
+      h("div", { class: "sub-line small muted" }, joined(TYPE_WORD[typeOf(node)], [by ? `${by} started ` : "started ", time(node.createdAt)], updated, saved(node),
+        node.childCount ? `${plural(node.childCount, "changeset")} under it` : null)),
+      node.error ? h("div", { class: "sub-line small bad" }, node.error) : null);
+  }
+  if (row.type === "job") {
+    const results = (row.commit?.results?.edges || []).map((e) => e.node);
+    const made = Math.max(results.length, row.commit?.tally?.succeededCount || 0);
+    const what = results.some((r) => r.__typename.includes("PullRequest")) ? ["pull request", "pull requests"] : ["branch", "branches"];
+    const key = `pulls ${row.key}`;
+    return h("div", null,
+      h("div", { class: "title small" }, h("span", { class: "kind", style: `--c: var(--lane-${row.lane})` }),
+        h("span", { class: "grow" }, h("span", { class: "secondary", style: "font-weight: 500" }, row.name), "  ",
+          h("span", { class: "muted" }, joined(row.kind, row.status, row.at ? time(row.at) : null,
+            results.length ? h("button", { type: "button", class: "link", "aria-expanded": openKeys.has(key) ? "true" : "false", onclick: () => toggle(key) },
+              openKeys.has(key) ? `Hide ${what[1]}` : plural(made, ...what)) : null)))),
+      row.commit && openKeys.has(key) ? pullRequestsOf(row) : null,
+      row.commit?.errorMessage ? h("div", { class: "small bad" }, row.commit.errorMessage) : null);
+  }
+  const nodes = row.nodes;
+  const runs = nodes.filter((n) => typeOf(n) === "recipe-run");
+  const names = new Map();
+  runs.forEach((n) => names.set(n.name, (names.get(n.name) || 0) + 1));
+  const [topName, topCount] = [...names.entries()].sort((a, b) => b[1] - a[1])[0] || [];
+  const otherRuns = runs.length - (topCount > 1 ? topCount : 0);
+  const searches = nodes.filter((n) => typeOf(n) === "search").length;
+  const revisions = nodes.filter((n) => typeOf(n) === "revision").length;
+  const failed = nodes.filter((n) => changesetState(n) === "ERROR").length;
+  const times = nodes.map((n) => n.createdAt).sort();
+  return h("div", null,
+    h("div", { class: "title" }, h("span", { class: "kind folded" }),
+      nodes.length
+        ? h("button", { type: "button", class: "name grow secondary", style: "text-align: left", "aria-expanded": "false", onclick: () => { unfolded = true; render(); } },
+          `${plural(nodes.length + row.unread, "older changeset")}`)
+        : h("span", { class: "name grow secondary" }, `${plural(row.unread, "older changeset")}`)),
+    h("div", { class: "sub-line small muted" }, joined(
+      topCount > 1 ? `${topCount} runs of ${topName}` : null,
+      otherRuns ? plural(otherRuns, topCount > 1 ? "other recipe run" : "recipe run") : null,
+      searches ? plural(searches, "search", "searches") : null,
+      revisions ? plural(revisions, "revision") : null,
+      failed ? `${failed} failed` : null,
+      times.length ? `${shortDate(times[0])} to ${shortDate(times.at(-1))}` : null,
+      row.unread ? `the newest ${ctx.read} were read` : null)));
+}
+
+function columnHead(agent) {
+  const [word, tone] = stateOf(agent);
+  return h("div", { role: "columnheader", class: picked === agent.key ? "sel" : "" },
+    h("button", { type: "button", class: "agent-head", "aria-pressed": picked === agent.key ? "true" : "false", title: agent.label, onclick: () => pick(agent.key) },
+      avatar(initialsOf(agent), agent.colour, true),
+      h("span", { class: "who" }, agent.label),
+      h("span", { class: `sub ${agent.goal && agent.name ? "muted" : tone}` }, agent.goal && agent.name ? "goal" : word.toLowerCase())));
+}
+
+// Agents past what the panel's width holds share one column, the finished ones first.
+function columnsOf(agents) {
+  const room = Math.max(1, Math.floor((($("main").clientWidth || 600) - NAMES_WIDTH) / COLUMN_WIDTH));
+  if (agents.length <= room) return { columns: agents, more: [] };
+  const live = (a) => a.status === "RUNNING" || a.status === "AWAY";
+  const keep = new Set([...agents.filter((a) => a.goal), ...agents.filter((a) => !a.goal && live(a)), ...agents.filter((a) => !a.goal && !live(a))]
+    .slice(0, Math.max(1, room - 1)).map((a) => a.key));
+  return { columns: agents.filter((a) => keep.has(a.key)), more: agents.filter((a) => !keep.has(a.key)) };
+}
+
+function gridOf(rows, ctx) {
+  const { columns, more } = columnsOf(ctx.agents);
+  const spans = new Map(columns.map((a) => {
+    const at = rows.map((row, i) => (sessionsIn(a, row).length ? i : -1)).filter((i) => i >= 0);
+    return [a.key, [Math.min(...at), Math.max(...at)]];
+  }));
+  const rest = { key: "more", label: `${more.length} more`, colour: null, sessions: more.flatMap((a) => a.sessions) };
+  const head = h("div", { class: "r head", role: "row" },
+    h("div", { role: "columnheader", class: "label small muted" }, ctx.agents.length ? "Changesets, newest first" : "Changesets, newest first · no agent has joined"),
+    columns.map(columnHead),
+    more.length ? h("div", { role: "columnheader", class: "agent-head", title: more.map((a) => a.label).join(", ") },
+      h("span", { class: "avatar big person", style: "--user-bg: var(--border); --user-fg: var(--text)" }, `+${more.length}`),
+      h("span", { class: "who" }, "more"), h("span", { class: "sub muted" }, "see below")) : null);
+  const body = rows.map((row, i) => h("div", { class: `r${row.type === "job" ? " job" : ""}`, role: "row" },
+    h("div", { role: "cell", class: "left" }, leftOf(row, ctx)),
+    columns.map((a) => {
+      const [first, lastAt] = spans.get(a.key);
+      return h("div", { role: "cell", class: `cell${picked === a.key ? " sel" : ""}`, style: `--ac: var(--av${a.colour}-fg)` },
+        i > first && i <= lastAt ? h("span", { class: "up" }) : null,
+        i >= first && i < lastAt ? h("span", { class: "down" }) : null,
+        markOf(a, sessionsIn(a, row), row));
+    }),
+    more.length ? h("div", { role: "cell", class: "cell", style: "--ac: var(--muted)" }, markOf(rest, sessionsIn(rest, row), row)) : null));
+  const across = columns.length + (more.length ? 1 : 0);
+  const grid = h("div", { class: "grid", role: "table", "aria-label": "Changesets and the agents on them",
+    style: `grid-template-columns: minmax(0, 1fr)${across ? ` repeat(${across}, ${COLUMN_WIDTH}px)` : ""}` }, head, body);
   return [
-    row,
-    ...commitJobs.map((job, i) => ({ ...job, lanes: commitJobLanes(i === commitJobs.length - 1, third.length > 0, placement) })),
-    ...third.map((job, i) => ({ ...job, lanes: thirdLanes(i === third.length - 1, placement) })),
+    grid,
+    unfolded && ctx.children.length > NEWEST_SHOWN + 2
+      ? h("p", { class: "small" }, h("button", { type: "button", class: "link", onclick: () => { unfolded = false; render(); } }, "Fold the older changesets")) : null,
+    ctx.agents.length ? h("div", { class: "legend small muted", "aria-hidden": "true" },
+      h("span", null, h("span", { class: "dot" }), "on it now"),
+      h("span", null, glyph("FINISHED", "done"), "done"),
+      h("span", null, glyph("CANCELED", "canceled"), "canceled")) : null,
   ];
 }
 
-// A project's state, rolled up from its changesets as moderne-ui's factoryState does: still
-// going if any is, failed if any did, else its own state, or finished.
-function projectState(node, children) {
-  const states = children.map(({ node: child }) => changesetState(child)).filter(Boolean);
-  if (states.some((s) => s === "RUNNING" || s === "SYNCING")) return ["RUNNING", "Running"];
-  if (states.includes("QUEUED")) return ["QUEUED", "Queued"];
-  const failed = states.filter((s) => s === "ERROR").length;
-  if (failed) return ["ERROR", `${plural(failed, "changeset")} failed`];
-  const own = changesetState(node);
-  if (own && own !== "FINISHED") return [own, STATE_WORD[own]];
-  if (!states.length) return [undefined, undefined];
-  if (states.every((s) => s === "CANCELED")) return ["CANCELED", "Canceled"];
-  return ["FINISHED", "Finished"];
+// What each agent is doing now, or how it ended.
+function agentList(ctx) {
+  return h("ul", { class: "agents", "aria-label": "Agents" }, ctx.agents.map((a) => {
+    const [word, tone] = stateOf(a);
+    const beat = a.now.heartbeat;
+    const doing = a.status === "RUNNING" ? beat?.currentOperation : null;
+    const on = new Set(a.sessions.map((s) => s.on));
+    const onRoot = a.sessions.some((s) => s.onRoot);
+    const pushes = a.sessions.reduce((n, s) => n + (s.revisions?.length || 0), 0);
+    return h("li", { class: picked === a.key ? "sel" : "", onclick: () => pick(a.key) },
+      avatar(initialsOf(a), a.colour, true),
+      h("div", { class: "grow" },
+        h("div", { class: "who" }, h("span", { class: "name" }, a.label), a.goal && a.name ? h("span", { class: "muted" }, "goal") : null,
+          h("span", { class: `state ${tone}` }, word),
+          doing ? h("span", { class: "secondary" }, h("code", null, doing.command || doing.name), doing.startedAt ? ` · ${elapsed(doing.startedAt)}` : null)
+            : a.status === "AWAY" ? h("span", { class: "small muted" }, "last heard ", time(a.now.seenAt))
+            : a.now.finishedAt ? h("span", { class: "small muted" }, "ended ", time(a.now.finishedAt)) : null),
+        h("div", { class: "small muted" }, joined(
+          a.status === "RUNNING" && beat?.stateDetail ? h("span", { class: "secondary" }, beat.stateDetail) : null,
+          beat?.host ? `${a.tool} on ${beat.host}` : a.tool,
+          a.goal && beat?.model ? `${beat.model}${beat.effort ? `, ${beat.effort}` : ""}` : null,
+          a.status === "RUNNING" ? `for ${elapsed(a.startedAt)}` : null,
+          onRoot ? (on.size > 1 ? `on the project and ${plural(on.size - 1, "changeset")} under it` : null) : `on ${plural(on.size, "changeset")}`,
+          pushes ? plural(pushes, "push", "pushes") : null))));
+  }));
 }
 
-// The tree for the changeset shown. It is a project when it has changesets under it or agents
-// on it, as the changeset a long-running `mod copilot chat` files under is; else a changeset row.
-function treeRows(edge, children) {
-  const node = edge.node;
-  const agents = node.review?.agents || [];
-  if (!children.length && !node.childCount && !agents.length) return changesetRows(node, edge.organization);
-  const expanded = !collapsed.has(node.id);
-  const shown = expanded ? children : [];
-  const fansOut = shown.length > 0;
-  const { commitJobs, third } = jobRows(node, { user: node.user, at: node.createdAt });
-  const [state, status] = projectState(node, children);
-  const placement = { continuesBelow: fansOut };
-  const project = {
-    key: node.id, type: "factory", state, status, name: node.name, node, org: edge.organization,
-    verb: "started", user: node.user, at: node.createdAt, updated: node.lastUpdatedAt,
-    project: { count: Math.max(children.length, node.childCount || 0), expanded, prompt: agents[0]?.prompt, tool: agents[0]?.tool },
-    lanes: projectLanes(fansOut, commitJobs.length > 0, third.length > 0),
-  };
-  return [
-    project,
-    ...commitJobs.map((job, i) => ({ ...job, lanes: commitJobLanes(i === commitJobs.length - 1, third.length > 0, placement) })),
-    ...third.map((job, i) => ({ ...job, lanes: thirdLanes(i === third.length - 1, placement) })),
-    ...shown.flatMap(({ node: child, organization }, i) => changesetRows(child, organization, { continuesBelow: i < shown.length - 1 })),
-  ];
-}
-
-function laneCell(lane, segments, row) {
-  const paint = (part, painted) => painted && h("span", { class: part, style: `--c: var(--lane-${painted})` });
-  const title = row ? (row.status ? `${TYPE_LABEL[row.type]} · ${row.status}` : TYPE_LABEL[row.type]) : LANE_LABEL[lane];
-  return h("div", { class: "lane", style: `--gap: ${segments.dot && row ? 8 : 0}px` },
-    paint("top", segments.top), paint("bottom", segments.bottom), paint("left", segments.left),
-    paint("right", segments.right), paint("corner", segments.corner),
-    segments.dot && row ? h("span", { class: "ring" }) : null,
-    segments.dot ? h("span", { class: `dot ${row?.dotStatus || ""}`, style: `--c: var(--lane-${lane})`, role: "img", "aria-label": title, title }) : null);
-}
-
-function organizationName(org) {
-  return org && (org.id === "ε" ? "the Global Organization" : org.name);
-}
-
-// Names are Markdown, as moderne-ui renders them, but for searches and projects; only `code` is kept.
-function nameOf(row) {
-  if (row.type === "search" || row.type === "factory") return row.name;
-  return String(row.name).split("`").map((part, i) => (i % 2 ? h("code", null, part) : part));
-}
-
-function rowCell(row) {
-  const isJob = row.type === "commit-job" || row.type === "visualization" || row.type === "data-table";
-  const updated = row.updated && Date.parse(row.updated) - Date.parse(row.at) >= 60_000 ? ["updated ", time(row.updated)] : null;
-  const agents = row.type !== "factory" ? row.node?.review?.agents || [] : [];
-  const saved = duration((row.node?.totals || row.node?.runningTotals)?.timeSavings);
-  const project = row.project;
-  return h("div", { class: "cell" },
-    h("div", { class: "line" },
-      row.state && row.status ? glyph(row.state, row.status) : null,
-      h("span", { class: "name grow" }, nameOf(row)),
-      project ? h("button", {
-        type: "button", class: "chip project", "aria-expanded": project.expanded ? "true" : "false",
-        onclick: () => {
-          if (collapsed.has(row.key)) collapsed.delete(row.key);
-          else collapsed.add(row.key);
-          render();
-        },
-      }, `${project.expanded ? "" : "+"}${plural(project.count, "changeset")}`) : null,
-      project?.prompt ? h("button", {
-        type: "button", class: "chip", "aria-expanded": openKeys.has(`project prompt ${row.key}`) ? "true" : "false",
-        title: "Show the chat's prompt",
-        onclick: () => {
-          const key = `project prompt ${row.key}`;
-          if (openKeys.has(key)) openKeys.delete(key);
-          else openKeys.add(key);
-          render();
-        },
-      }, "›_ Prompt") : null),
-    h("div", { class: "muted small" }, joined(
-      [person(row.user), ` ${row.verb} `, time(row.at)],
-      !isJob && organizationName(row.org) ? `in ${organizationName(row.org)}` : null,
-      updated,
-      row.type === "commit-job" ? row.status : null,
-      saved ? `${saved} saved` : null,
-      agents.length ? agents.map((a) => `${agentLabel(a, agents)} ${agentStatusOf(a)[0].toLowerCase()}`).join(", ") : null,
-      row.type !== "factory" && row.node?.childCount ? `${plural(row.node.childCount, "changeset")} under it` : null)),
-    project?.prompt && openKeys.has(`project prompt ${row.key}`)
-      ? h("div", { class: "small" }, h("div", { class: "muted" }, project.tool || "Prompt"), h("div", { class: "full" }, project.prompt)) : null,
-    row.node?.error ? h("div", { class: "bad small" }, row.node.error) : null,
-    row.commit ? pullRequestsOf(row) : null);
-}
-
-function treeOf(rows) {
-  return h("div", { class: "tree", role: "list", "aria-label": "Activity" },
-    h("div", { class: "row head", "aria-hidden": "true" }, LANES.map((lane) => laneCell(lane, { dot: true })),
-      h("div", { class: "cell muted small" }, "Name")),
-    rows.map((row) => {
-      row.dotStatus = dotStatusOf(row.state);
-      return h("div", { class: "row", role: "listitem" }, LANES.map((lane, i) => laneCell(lane, row.lanes[i], row)), rowCell(row));
+// The Copilot sessions attached to the changeset: this one, and anyone else's who can steer it too.
+function watchingOf(ctx) {
+  const live = ctx.watchers.filter((w) => w.status === "RUNNING" || w.status === "AWAY")
+    .sort((a, b) => (b.id === ctx.self) - (a.id === ctx.self));
+  if (!live.length) return null;
+  return h("p", { class: "watching small muted" }, h("span", null, "Watching"),
+    live.map((w) => {
+      const you = w.id === ctx.self;
+      return h("span", { class: "watcher", title: w.tool || null },
+        avatar(personInitials(w.user), you ? null : colourOf(`person ${person(w.user)}`)),
+        h("span", { class: you ? "secondary" : null }, you ? "you" : person(w.user)),
+        w.heartbeat?.host ? ` on ${w.heartbeat.host}` : null,
+        w.status === "AWAY" ? h("span", { class: "away" }, ", away") : null);
     }));
 }
 
@@ -694,7 +806,7 @@ function pullLabel(path, href) {
   return number ? `${path}#${number[1]}` : path;
 }
 
-const PULL_STATE = { OPEN: ["Open", "ok"], DRAFT: ["Draft", "neutral"], MERGED: ["Merged", "run"], CLOSED: ["Closed", "bad"] };
+const PULL_STATE = { OPEN: ["Open", "succeeded"], DRAFT: ["Draft", "neutral"], MERGED: ["Merged", "working"], CLOSED: ["Closed", "failed"] };
 
 function pullStatus(pr) {
   if (!pr) return null;
@@ -725,17 +837,16 @@ async function readPulls(changesetId, commitId) {
 function pullRequestsOf(row) {
   const { commit } = row;
   const results = (commit.results?.edges || []).map((e) => e.node);
-  if (!results.length) return commit.errorMessage ? h("div", { class: "bad small" }, commit.errorMessage) : null;
   const read = pulls.get(commit.id);
   const states = new Map((read?.repositories || []).map((r) => [r.repository.path, r.pullRequestStatus]));
   const more = (commit.tally?.succeededCount || 0) - results.length;
-  return h("div", { class: "small" },
-    h("ul", { class: "rows-of" }, results.map((r) =>
+  return h("div", { class: "pulls small" },
+    h("ul", null, results.map((r) =>
       h("li", null, link(r.resultLink, r.__typename.includes("PullRequest") ? pullLabel(r.repository.path, r.resultLink) : `${r.repository.path} branch`),
         states.get(r.repository.path) ? [" ", pullStatus(states.get(r.repository.path))] : null))),
     more > 0 ? h("div", { class: "muted" }, `and ${more} more`) : null,
     results.some((r) => r.__typename.includes("PullRequest")) ? h("div", { class: "line" },
-      h("button", { type: "button", disabled: read?.reading, onclick: () => readPulls(row.changesetId, commit.id) },
+      h("button", { type: "button", class: "boxed", disabled: read?.reading, onclick: () => readPulls(row.changesetId, commit.id) },
         read?.reading ? "Reading pull requests…" : read?.repositories ? "Read pull request state again" : "Show pull request state"),
       read?.error ? h("span", { class: "bad" }, read.error) : null,
       read?.readAt && !read.reading ? h("span", { class: "muted" }, "read ", time(read.readAt)) : null) : null);
@@ -751,19 +862,50 @@ function anyRunning() {
 }
 
 // The board in the order posted. Past ten loaded messages, the earlier ones fold away.
-function boardOf(board, agents) {
+function boardOf(board, ctx) {
   const messages = board.messages;
-  const author = (agent) => (agent ? agentLabel(agents.find((a) => a.id === agent.id) || agent, agents) : "Unattributed");
+  const author = (agent) => {
+    if (!agent) return "Unattributed";
+    return ctx.agents.find((a) => a.sessions.some((s) => s.id === agent.id))?.label || agent.name || toolWord(agent.tool);
+  };
   const item = ({ node: m }) => h("li", { class: "message" },
     h("div", { class: "muted small" }, joined(time(m.postedAt, shortDate(m.postedAt)), `#${m.topic}`, author(m.agent))),
     longText(`message ${m.id}`, m.message));
   const earlier = messages.edges.slice(0, -10);
   return [
-    h("h2", null, "Message board", h("span", { class: "muted small" }, ` · ${plural(messages.count, "message")}`)),
+    h("h2", null, "Message board", h("span", { class: "muted small", style: "font-weight: 400" }, ` · ${plural(messages.count, "message")}`)),
     board.topics.length ? h("p", { class: "muted small" }, `Topics: ${board.topics.map((t) => `#${t}`).join(", ")}`) : null,
     messages.count > MESSAGES_READ ? h("p", { class: "muted small" }, `The canvas reads the first ${MESSAGES_READ} of ${messages.count.toLocaleString()} messages.`) : null,
     earlier.length ? details("board earlier", plural(earlier.length, "earlier message"), h("ol", null, earlier.map(item))) : null,
     h("ol", null, messages.edges.slice(-10).map(item)),
+  ];
+}
+
+// A changeset's name can be a whole prompt.
+function clip(text, max) {
+  const chars = [...String(text || "")];
+  return chars.length > max ? `${chars.slice(0, max - 1).join("").trimEnd()}…` : chars.join("");
+}
+
+function organizationName(org) {
+  return org && (org.id === "ε" ? "the Global Organization" : org.name);
+}
+
+function metaOf(edge, ctx) {
+  const node = edge.node;
+  const prompt = ctx.agents.find((a) => a.goal)?.sessions.find((s) => s.onRoot && s.prompt)?.prompt;
+  const under = Math.max(ctx.count, node.childCount || 0);
+  const where = organizationName(edge.organization);
+  return [
+    joined(
+      `${under ? "Project" : TYPE_WORD[typeOf(node)]}${where ? ` in ${where}` : ""}`,
+      [`${person(node.user)} started it `, time(node.createdAt)],
+      under ? plural(under, "changeset") : null,
+      h("code", null, node.id),
+      node.parent ? [`under ${clip(node.parent.name, 60)} `, h("code", null, node.parent.id)] : null,
+      prompt ? h("button", { type: "button", class: "link small", "aria-expanded": openKeys.has("prompt") ? "true" : "false", onclick: () => toggle("prompt") },
+        openKeys.has("prompt") ? "Hide prompt" : "Prompt") : null),
+    prompt && openKeys.has("prompt") ? h("div", { class: "prompt small secondary" }, prompt) : null,
   ];
 }
 
@@ -780,26 +922,30 @@ function render(error) {
   const main = $("main");
   if (!edge) {
     $("title").textContent = "No changeset";
+    $("meta").replaceChildren();
     main.replaceChildren(h("p", null, `Moderne has no changeset ${last.changeset} that you can see.`));
     return;
   }
   const node = edge.node;
-  const review = node.review;
-  const agents = review?.agents || [];
-  const board = review?.messageBoard;
   const children = org.children?.edges || [];
+  const count = org.children?.count || 0;
+  const { agents, watchers } = teamOf(node, children);
+  if (picked && !agents.some((a) => a.key === picked)) picked = null;
+  const ctx = {
+    root: node, children, count, read: children.length, agents, watchers, self: last.self,
+    ordinals: ordinalsOf(children, count <= children.length),
+  };
   $("title").textContent = node.name;
   document.title = `${node.name} · Moderne`;
+  $("meta").replaceChildren(...metaOf(edge, ctx).flat(Infinity).filter(Boolean));
+  const board = node.review?.messageBoard;
   main.replaceChildren(...[
-    h("p", { class: "muted small" }, joined(h("code", null, node.id), node.parent ? [`under ${node.parent.name} `, h("code", null, node.parent.id)] : null)),
-    h("h2", null, review?.name ? `Agents · ${review.name}` : "Agents"),
-    agents.length ? h("ul", null, agents.map((agent) => agentCard(agent, agents))) : h("p", { class: "muted" }, "No agent has joined this changeset."),
-    h("h2", null, "Activity", (org.children?.count || 0) > children.length
-      ? h("span", { class: "muted small" }, ` · the newest ${children.length} of ${org.children.count} changesets`) : null),
-    treeOf(treeRows(edge, children)),
-    board && board.messages.count ? boardOf(board, agents) : null,
+    watchingOf(ctx),
+    gridOf(rowsOf(edge, children, count), ctx),
+    agents.length ? agentList(ctx) : null,
+    board && board.messages.count ? boardOf(board, ctx) : null,
   ].flat().filter(Boolean));
-  $("status").textContent = `Read ${new Date(last.readAt).toLocaleTimeString()}. ${anyRunning() ? "Reads every 10 s while an agent runs." : "Reads every 30 s."}`;
+  $("status").textContent = `Read ${new Date(last.readAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
 }
 
 // --- reading --------------------------------------------------------------------------------------
@@ -809,7 +955,7 @@ async function read() {
   reading = true;
   clearTimeout(timer);
   $("refresh").disabled = true;
-  $("status").textContent = last ? `Reading… Last read ${new Date(last.readAt).toLocaleTimeString()}.` : "Reading the changeset from Moderne…";
+  $("status").textContent = last ? "Reading…" : "Reading the changeset from Moderne…";
   let answer;
   try {
     const res = await fetch("changeset", { cache: "no-store" });
@@ -830,6 +976,13 @@ function schedule() {
   clearTimeout(timer);
   timer = setTimeout(() => (document.hidden ? schedule() : read()), anyRunning() ? RUNNING_MS : IDLE_MS);
 }
+
+// The number of agent columns follows the panel's width.
+let resizing = null;
+window.addEventListener("resize", () => {
+  clearTimeout(resizing);
+  resizing = setTimeout(() => render(), 150);
+});
 
 $("refresh").addEventListener("click", read);
 read();

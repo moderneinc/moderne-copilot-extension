@@ -43,8 +43,10 @@ const CANVAS_PAGE = new URL("./canvas.html", import.meta.url);
 const CLOSED_RESULTS = ["CLOSED", "ALREADY_ENDED", "NOT_FOUND"];
 
 // What the canvas reads, and all it may read. ε is the Global Organization, whose changesets are
-// every changeset the user can see. Rows of the activity tree take the fields Moderne's Activity
-// view does: exported data tables, visualizations, and commit jobs with their tallies.
+// every changeset the user can see. Rows take the fields Moderne's Activity view does: exported
+// data tables, visualizations, and commit jobs with their tallies. Agents are read on the changeset
+// and on each one under it, since an agent can join several. Messages to agents are not read: the
+// Copilot session that sent one already shows it.
 // pullRequestStatus asks the SCM once per open pull request, so only PULL_REQUESTS reads it, for
 // one commit job when the page asks.
 const CHANGESET = `
@@ -58,16 +60,7 @@ query ModerneChangeset($id: ID!) {
           parent { __typename id name }
           review {
             name
-            agents {
-              id name tool status prompt startedAt finishedAt seenAt
-              user { email username }
-              heartbeat {
-                receivedAt state stateDetail lastProgressAt model effort host
-                currentOperation { name command startedAt }
-              }
-              lastInstruction { kind text queuedAt deliveredAt consumedAt error user { email username } }
-              revisions { __typename }
-            }
+            agents { ...Agent prompt }
             messageBoard {
               topics
               messages(first: 100) { count edges { node { id topic postedAt message agent { id name tool } } } }
@@ -83,11 +76,21 @@ query ModerneChangeset($id: ID!) {
         organization { id name }
         node {
           ...Changeset
-          review { agents { id name tool status } }
+          review { agents { ...Agent } }
         }
       }
     }
   }
+}
+
+fragment Agent on Agent {
+  id name tool status startedAt finishedAt seenAt
+  user { email username }
+  heartbeat {
+    receivedAt state stateDetail lastProgressAt model effort host
+    currentOperation { name command startedAt }
+  }
+  revisions { __typename }
 }
 
 fragment Changeset on OrganizationChangeset {
@@ -813,7 +816,9 @@ async function respond(req, res, id, token, port) {
     }
     if (route === "changeset") {
         const answer = await read(`changeset ${id}`, CHANGESET, { id });
-        return send(200, "application/json", JSON.stringify({ changeset: id, ...answer }));
+        // The address this Copilot session attached as, so the page can tell it from other watchers.
+        const own = recorded().find((e) => e.changeset === id)?.session;
+        return send(200, "application/json", JSON.stringify({ changeset: id, self: own ? `${id}/${own}` : null, ...answer }));
     }
     if (route === "pulls") {
         // The changeset that holds the commit job: this one or one under it.
