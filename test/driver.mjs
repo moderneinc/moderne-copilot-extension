@@ -372,8 +372,9 @@ scenarios.attachExtensionKilled = async function () {
     await until(() => tools(dir).length === 1);
     run.child.kill("SIGKILL");
     await run.exited;
-    const ok = await until(() => /stdin EOF/.test(fakeLog(dir)), 3000);
-    check("killed hard: mod still sees stdin EOF and exits", ok && /exit 0 after EOF/.test(fakeLog(dir)), fakeLog(dir));
+    // The stand-in mod logs the EOF and its exit one after the other, so wait for the exit.
+    const ok = await until(() => /exit 0 after EOF/.test(fakeLog(dir)), 3000);
+    check("killed hard: mod still sees stdin EOF and exits", ok && /stdin EOF/.test(fakeLog(dir)), fakeLog(dir));
     await sleep(200);
     check("killed hard: no mod left running", fakePids(dir).every((p) => !alive(p)), fakePids(dir));
 };
