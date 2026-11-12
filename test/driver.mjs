@@ -97,6 +97,10 @@ const records = (dir) => existsSync(join(dir, "out.jsonl"))
     : [];
 const sends = (dir) => records(dir).filter((r) => r.kind === "send");
 const tools = (dir) => records(dir).filter((r) => r.kind === "tool");
+// Whether a tool call returned the failure result the agent reads: "<what>: <reason>". Copilot tells the agent
+// only that a tool which throws failed, so a call that threw (error is set) fails this.
+const failedWith = (call, what, reason) => call?.error === undefined && call?.result?.resultType === "failure" &&
+    call.result.textResultForLlm === `${what}: ${reason}` && call.result.error === reason;
 const fakeLog = (dir) => existsSync(join(dir, "fake-mod.log")) ? readFileSync(join(dir, "fake-mod.log"), "utf8") : "";
 const fakePids = (dir) => [...fakeLog(dir).matchAll(/pid=(\d+) start/g)].map((m) => Number(m[1]));
 // The arguments of each mod started, in order.
@@ -160,8 +164,9 @@ const scenarios = {
         const sendH = sends(dir).find((r) => r.options.prompt.endsWith("from h"));
         check("delivery: the watch delivers a new message at once", sendH && sendH.t - tPut < 1000, sendH && sendH.t - tPut);
 
-        // mod removes the inbox and makes it again: the rescan picks the new one up
-        rmSync(inbox, { recursive: true });
+        // mod removes the inbox and makes it again: the rescan picks the new one up. The extension sees the files
+        // go and can write one while they do, which fails the removal with ENOTEMPTY, so it tries again.
+        rmSync(inbox, { recursive: true, maxRetries: 10, retryDelay: 50 });
         await sleep(1200);
         mkdirSync(inbox);
         const tPutI = Date.now();
@@ -367,8 +372,9 @@ scenarios.attachExtensionKilled = async function () {
     await until(() => tools(dir).length === 1);
     run.child.kill("SIGKILL");
     await run.exited;
-    const ok = await until(() => /stdin EOF/.test(fakeLog(dir)), 3000);
-    check("killed hard: mod still sees stdin EOF and exits", ok && /exit 0 after EOF/.test(fakeLog(dir)), fakeLog(dir));
+    // The stand-in mod logs the EOF and its exit one after the other, so wait for the exit.
+    const ok = await until(() => /exit 0 after EOF/.test(fakeLog(dir)), 3000);
+    check("killed hard: mod still sees stdin EOF and exits", ok && /stdin EOF/.test(fakeLog(dir)), fakeLog(dir));
     await sleep(200);
     check("killed hard: no mod left running", fakePids(dir).every((p) => !alive(p)), fakePids(dir));
 };
@@ -388,10 +394,29 @@ scenarios.attachFails = async function () {
     const run = startExt(dir, { CALL_TOOL: JSON.stringify([{ changeset: CS }, { changeset: CS }]), FAKE_FAIL: "1" });
     await until(() => tools(dir).length === 2);
     const [first, second] = tools(dir);
-    check("mod fails: the tool error carries mod's stderr", first?.error === "Not logged in to Moderne. Run mod config moderne login.", first);
-    check("mod fails: a later call tries again", fakePids(dir).length === 2 && second?.error === first?.error, { pids: fakePids(dir), second });
+    check("mod fails: the tool returns a failure carrying mod's stderr",
+        failedWith(first, `Couldn't attach to changeset ${CS}`, "Not logged in to Moderne. Run mod config moderne login."), first);
+    check("mod fails: a later call tries again", fakePids(dir).length === 2 && sameJson(second?.result, first?.result), { pids: fakePids(dir), second });
     await sleep(200);
     check("mod fails: no inbox left", readdirSync(join(dir, "tmp")).length === 0, readdirSync(join(dir, "tmp")));
+    run.child.stdin.end();
+    await run.exited;
+};
+
+// The changeset is not there, as when a goal has not made it yet. The agent reads what mod said went wrong,
+// without the wrapper's noise or mod's banner.
+scenarios.attachNoChangeset = async function () {
+    const dir = prepare("attach-no-changeset");
+    const why = `No changeset ${CS} was found on https://dev.moderne.io`;
+    const run = startExt(dir, { CALL_TOOL: JSON.stringify([{ changeset: CS }]), FAKE_FAIL_WHY: why });
+    await until(() => tools(dir).length === 1);
+    const call = tools(dir)[0];
+    check("no changeset: the tool returns a failure with mod's reason, and does not throw",
+        failedWith(call, `Couldn't attach to changeset ${CS}`, why), call);
+    console.log(`      (result: ${JSON.stringify(call?.result)})`);
+    check("no changeset: mod's report is still logged on stderr", run.stderr.includes(`mod: ${why}`), run.stderr);
+    await sleep(200);
+    check("no changeset: no inbox left", readdirSync(join(dir, "tmp")).length === 0, readdirSync(join(dir, "tmp")));
     run.child.stdin.end();
     await run.exited;
 };
@@ -418,7 +443,8 @@ scenarios.attachTimeout = async function () {
     const dir = prepare("attach-timeout", (s) => s.replace("const ATTACH_TIMEOUT_MS = 120_000;", "const ATTACH_TIMEOUT_MS = 1_500;"));
     const run = startExt(dir, { CALL_TOOL: JSON.stringify([{ changeset: CS }]), FAKE_HANG: "1" });
     await until(() => tools(dir).length === 1);
-    check("timeout: the tool says mod did not open a session", tools(dir)[0]?.error === "mod agent attach did not open a session within 1.5 seconds.", tools(dir)[0]);
+    check("timeout: the tool returns a failure saying mod did not open a session",
+        failedWith(tools(dir)[0], `Couldn't attach to changeset ${CS}`, "mod agent attach did not open a session within 1.5 seconds."), tools(dir)[0]);
     await until(() => /exit 0 after EOF/.test(fakeLog(dir)), 4000);
     check("timeout: mod is stopped", /stdin EOF/.test(fakeLog(dir)), fakeLog(dir));
     await sleep(300);
@@ -432,8 +458,10 @@ scenarios.attachBadInput = async function () {
     const run = startExt(dir, { CALL_TOOL: JSON.stringify([{ changeset: "-rf" }, { changeset: "a b" }, {}, { changeset: "x;rm -rf /" }]) });
     await until(() => tools(dir).length === 4);
     for (const t of tools(dir)) {
-        check(`bad input ${JSON.stringify(t.args)}: refused`, /is not a changeset id/.test(t.error ?? ""), t);
+        check(`bad input ${JSON.stringify(t.args)}: refused with a failure result`, failedWith(t, "Couldn't attach",
+            `"${String(t.args.changeset ?? "").trim()}" is not a changeset id, such as 20261027120000-AbCdE.`), t);
     }
+    console.log(`      (result: ${JSON.stringify(tools(dir)[0]?.result)})`);
     check("bad input: mod never started", fakePids(dir).length === 0, fakeLog(dir));
     run.child.stdin.end();
     await run.exited;
@@ -462,7 +490,8 @@ scenarios.findMod = async function () {
     mkdirSync(home2);
     const run2 = startExt(dir2, { HOME: home2, MODERNE_CLI_HOME: undefined, PATH: pathOf(), CALL_TOOL: JSON.stringify([{ changeset: CS }]) });
     await until(() => tools(dir2).length === 1);
-    check("find mod: says so when mod is nowhere", tools(dir2)[0]?.error === "Cannot find the Moderne CLI. Install mod, or put it on the PATH.", tools(dir2)[0]);
+    check("find mod: says so when mod is nowhere", failedWith(tools(dir2)[0], `Couldn't attach to changeset ${CS}`,
+        "Cannot find the Moderne CLI. Install mod, or put it on the PATH."), tools(dir2)[0]);
     check("find mod: no inbox made when mod is missing", readdirSync(join(dir2, "tmp")).length === 0);
     run2.child.stdin.end();
     await run2.exited;

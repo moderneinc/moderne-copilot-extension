@@ -2,6 +2,8 @@
 // `mod agent close` and `mod graphql`. The driver puts a launcher for it on the extension's PATH.
 //   FAKE_MOD_LOG        where it logs (default: fake-mod.log next to this script)
 //   FAKE_FAIL=1         print an error to stderr and exit 1 before opening
+//   FAKE_FAIL_WHY=<t>   fail before opening as mod does: wrapper noise, then mod's failure report with <t> as
+//                       what went wrong, on stderr, and exit 1
 //   FAKE_FAIL_ONCE=<f>  as FAKE_FAIL, but only while file <f> does not exist yet (it creates it)
 //   FAKE_HANG=1         never open
 //   FAKE_OPEN_DELAY_MS  delay before the JSON line (default 500)
@@ -122,6 +124,12 @@ if (process.env.FAKE_FAIL_ONCE && !fs.existsSync(process.env.FAKE_FAIL_ONCE)) {
 }
 if (process.env.FAKE_FAIL) {
     process.stderr.write("Not logged in to Moderne. Run mod config moderne login.\n");
+    process.exit(1);
+}
+if (process.env.FAKE_FAIL_WHY) {
+    process.stderr.write("[modw] Downloading the Moderne CLI\n######################################################################## 100.0%\n" +
+        "\nFAILURE: mod failed with an exception\n\n● What went wrong:\n" + process.env.FAKE_FAIL_WHY + "\n\n\nMOD FAILED in (1s)\n");
+    log("failed before opening, exit 1");
     process.exit(1);
 }
 if (process.env.FAKE_HANG) {

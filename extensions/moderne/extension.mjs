@@ -584,19 +584,32 @@ function writeJson(path, value) {
     }
 }
 
+// The moderne_attach tool's answer. A failure is returned, not thrown, since Copilot tells the agent only
+// that a tool which throws failed, and not why.
 async function attach(changeset) {
     const id = changesetIdOf(changeset);
     if (!id) {
-        throw new Error(`"${String(changeset ?? "").trim()}" is not a changeset id, such as 20261027120000-AbCdE.`);
+        return failure("Couldn't attach",
+            `"${String(changeset ?? "").trim()}" is not a changeset id, such as 20261027120000-AbCdE.`);
     }
-    if (!attached.has(id)) {
-        // The session this Copilot session attached to on the changeset before, picked up again.
-        attached.set(id, start(id, recorded().find((e) => e.changeset === id)?.session));
+    let address;
+    try {
+        if (!attached.has(id)) {
+            // The session this Copilot session attached to on the changeset before, picked up again.
+            attached.set(id, start(id, recorded().find((e) => e.changeset === id)?.session));
+        }
+        address = await attached.get(id).address;
+    } catch (e) {
+        return failure(`Couldn't attach to changeset ${id}`, e.message || String(e));
     }
-    const address = await attached.get(id).address;
     return `Attached to changeset ${id} as ${address}.\n` +
         "Messages to this address arrive here as user messages. When you message another session with " +
         "`mod agent send`, name this address so it can answer.";
+}
+
+// A tool result that the agent reads as a failure, with the reason.
+function failure(what, reason) {
+    return { textResultForLlm: `${what}: ${reason}`, resultType: "failure", error: reason };
 }
 
 // Picks a recorded session up again without waiting for a tool call. When that fails, the timeline says
@@ -676,7 +689,7 @@ function start(changeset, previous) {
         child.on("error", reject);
         child.on("close", (code, signal) => {
             clearTimeout(timer);
-            reject(new Error(errors.join("\n") || `mod agent attach exited with ${signal ?? code}.`));
+            reject(new Error(wentWrong(errors.join("\n")) || `mod agent attach exited with ${signal ?? code}.`));
             unwatchInbox(inbox);
             removeInbox(inbox);
             if (attached.get(changeset) === entry) {
