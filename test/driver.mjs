@@ -312,6 +312,10 @@ scenarios.attach = async function () {
     check("attach: returns the address", first?.result?.startsWith(`Attached to changeset ${CS} as ${address}.\n`), first);
     check("attach: says messages arrive as user messages and to name the address",
         /arrive here as user messages/.test(first?.result) && /`mod agent send`, name this address/.test(first?.result), first?.result);
+    check("attach: says how to read the changeset and its boards with mod graphql",
+        first?.result?.includes(`    mod graphql -f id=${CS} '\n      query($id: ID!) {`) &&
+        first?.result?.includes("    mod graphql -f id=<changeset id> '\n      query($id: ID!, $after: String, $where: MessageBoardMessageWhereInput) {"),
+        first?.result);
     console.log(`      (result: ${JSON.stringify(first?.result)})`);
     check("attach: a second call for the same changeset returns the same address", second?.result === first?.result, second);
     check("attach: mod is started once per changeset", fakePids(dir).length === 1, fakeLog(dir));

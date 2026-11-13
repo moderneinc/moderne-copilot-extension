@@ -189,6 +189,46 @@ query ModerneBoard($id: ID!, $after: String) {
 }`;
 const BOARD_PAGES = 10; // a board past 1,000 messages shows its first 1,000
 
+// The queries the moderne_attach tool's answer gives the agent, to read the changeset as the canvas
+// does. Copilot's web fetch refuses the canvas's loopback address, and the canvas's JSON is the page's.
+const READ_CHANGESET = `
+query($id: ID!) {
+  organization(id: "ε") {
+    changesets(first: 1, where: {id: {_eq: $id}}) { edges { node { ...Changeset } } }
+    children: changesets(first: 50, where: {parent: {id: {_eq: $id}}},
+                         orderBy: [{field: CREATED_AT, direction: DESC}]) {
+      count
+      edges { node { ...Changeset } }
+    }
+  }
+}
+fragment Changeset on OrganizationChangeset {
+  __typename id name createdAt
+  ... on OrganizationRecipeRunFinished { totals { repositoriesWithResults repositoriesWithErrors timeSavings } }
+  ... on OrganizationSearch { query finishedAt error }
+  review {
+    name
+    agents { name tool status finishedAt heartbeat { state stateDetail } }
+    messageBoard { topics messages(first: 0) { count } }
+  }
+  commits(first: 5) { edges { node { __typename message } } }
+}`;
+
+// A null topic filter fails in Moderne, so the whole filter is the variable.
+const READ_BOARD = `
+query($id: ID!, $after: String, $where: MessageBoardMessageWhereInput) {
+  organization(id: "ε") {
+    changesets(first: 1, where: {id: {_eq: $id}}) {
+      edges { node { review { messageBoard {
+        messages(first: 100, after: $after, where: $where) {
+          edges { node { topic postedAt message agent { name } } }
+          pageInfo { hasNextPage endCursor }
+        }
+      } } } }
+    }
+  }
+}`;
+
 const inboxes = new Map(); // inbox directory -> { watcher, timer }
 const attached = new Map(); // changeset id -> { child, address: Promise<string> }
 const pending = new Map(); // messageId from session.send -> path of the message's .taken.json
@@ -628,7 +668,26 @@ async function attach(changeset) {
     }
     return `Attached to changeset ${id} as ${address}.\n` +
         "Messages to this address arrive here as user messages. When you message another session with " +
-        "`mod agent send`, name this address so it can answer.";
+        "`mod agent send`, name this address so it can answer.\n\n" + reading(id);
+}
+
+// How the agent reads the changeset, its children and their message boards with mod graphql.
+function reading(id) {
+    const command = (variables, query) => `    mod graphql ${variables} '${query.replaceAll("\n", "\n      ")}'`;
+    return [
+        "Read the changeset with `mod graphql`. The canvas is the user's view of it. This reads the changeset and " +
+        "the changesets under it, newest first: what each is, how its run went, the agents on it, and the topics " +
+        "on its message board.",
+        command(`-f id=${id}`, READ_CHANGESET),
+        "An agent whose tool ends in attach, like this session, is watching, not working. What the agents tried " +
+        "and found is on the message boards, one for each changeset. This reads one board, 100 messages at a " +
+        "time. `-f after=<endCursor>` reads the next 100. `-F where='{\"topic\": {\"_startsWith\": \"<topic>\"}}'` " +
+        "reads one topic and the topics under it.",
+        command("-f id=<changeset id>", READ_BOARD),
+        "An agent's prompt says what it was asked to do. " +
+        "`mod graphql '{ __type(name: \"OrganizationChangeset\") { fields { name description } } }'` " +
+        "lists a type's other fields.",
+    ].join("\n\n");
 }
 
 // A tool result that the agent reads as a failure, with the reason.
