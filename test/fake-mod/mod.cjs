@@ -20,8 +20,9 @@ const LOG = process.env.FAKE_MOD_LOG || path.join(__dirname, "fake-mod.log");
 const log = (m) => fs.appendFileSync(LOG, `${new Date().toISOString()} pid=${process.pid} ${m}\n`);
 const args = process.argv.slice(2);
 
-// `mod graphql -f name=value ... -`: answers from FAKE_GRAPHQL_DIR/<id>.json (the changeset query) or
-// FAKE_GRAPHQL_DIR/pulls-<commit>.json, after FAKE_GRAPHQL_DELAY_MS. FAKE_GRAPHQL_FAIL=1 answers with an error.
+// `mod graphql -f name=value ... -`: answers from FAKE_GRAPHQL_DIR/<id>.json (the changeset query),
+// FAKE_GRAPHQL_DIR/pulls-<commit>.json, or FAKE_GRAPHQL_DIR/board-<id>-<after, or first>.json (a board's
+// page), after FAKE_GRAPHQL_DELAY_MS. FAKE_GRAPHQL_FAIL=1 answers with an error.
 if (args[0] === "graphql") {
     const vars = {};
     for (let i = 1; i < args.length; i++) {
@@ -33,7 +34,8 @@ if (args[0] === "graphql") {
     let query = "";
     process.stdin.on("data", (d) => (query += d));
     process.stdin.on("end", () => {
-        const kind = query.includes("ModernePullRequests") ? "pulls" : query.includes("ModerneChangeset") ? "changeset" : "other";
+        const kind = query.includes("ModernePullRequests") ? "pulls" : query.includes("ModerneChangeset") ? "changeset"
+            : query.includes("ModerneBoard") ? "board" : "other";
         log(`graphql begin ${kind} ${JSON.stringify(vars)}`);
         setTimeout(() => {
             if (process.env.FAKE_GRAPHQL_FAIL) {
@@ -42,7 +44,8 @@ if (args[0] === "graphql") {
                 log(`graphql end ${kind} failed`);
                 process.exit(1);
             }
-            const file = path.join(process.env.FAKE_GRAPHQL_DIR || __dirname, kind === "pulls" ? `pulls-${vars.commit}.json` : `${vars.id}.json`);
+            const name = kind === "pulls" ? `pulls-${vars.commit}.json` : kind === "board" ? `board-${vars.id}-${vars.after || "first"}.json` : `${vars.id}.json`;
+            const file = path.join(process.env.FAKE_GRAPHQL_DIR || __dirname, name);
             let body;
             try {
                 body = fs.readFileSync(file, "utf8");

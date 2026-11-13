@@ -312,6 +312,10 @@ scenarios.attach = async function () {
     check("attach: returns the address", first?.result?.startsWith(`Attached to changeset ${CS} as ${address}.\n`), first);
     check("attach: says messages arrive as user messages and to name the address",
         /arrive here as user messages/.test(first?.result) && /`mod agent send`, name this address/.test(first?.result), first?.result);
+    check("attach: says how to read the changeset and its boards with mod graphql",
+        first?.result?.includes(`    mod graphql -f id=${CS} '\n      query($id: ID!) {`) &&
+        first?.result?.includes("    mod graphql -f id=<changeset id> '\n      query($id: ID!, $after: String, $where: MessageBoardMessageWhereInput) {"),
+        first?.result);
     console.log(`      (result: ${JSON.stringify(first?.result)})`);
     check("attach: a second call for the same changeset returns the same address", second?.result === first?.result, second);
     check("attach: mod is started once per changeset", fakePids(dir).length === 1, fakeLog(dir));
@@ -906,6 +910,52 @@ scenarios.canvasServe = async function () {
     const pulls = await get(url + `pulls?changeset=20261111161851-wZo95&commit=${COMMIT}`);
     check("canvas: pulls answers the pull request state", pulls.status === 200 && /"state":"OPEN"/.test(pulls.body), pulls.body.slice(0, 300));
     check("canvas: nothing on stdout", run.stdout === "", run.stdout);
+    run.child.stdin.end();
+    await run.exited;
+};
+
+// The page tells this Copilot session's own watcher from other people's by the address it attached as.
+scenarios.canvasSelf = async function () {
+    const dir = prepare("canvas-self");
+    const other = "20261108022410-spdOz";
+    const run = startExt(dir, {
+        HARNESS_SESSION_ID: COPILOT_SESSION,
+        FAKE_GRAPHQL_DIR: FIXTURES,
+        CALL_TOOL: JSON.stringify([{ changeset: ROOT }]),
+        CANVAS_OPS: JSON.stringify([
+            { open: { instanceId: "a", input: { changeset: ROOT } } },
+            { open: { instanceId: "b", input: { changeset: other } } },
+        ]),
+    });
+    await until(() => tools(dir).length === 1 && opens(dir).length === 2 && existsSync(recordOf(dir)), WAIT);
+    const [own, elsewhere] = opens(dir).map((r) => r.result.url);
+    const ownRead = JSON.parse((await get(own + "changeset")).body || "{}");
+    const otherRead = JSON.parse((await get(elsewhere + "changeset")).body || "{}");
+    check("canvas self: the read names the session this Copilot session attached as", ownRead.self === `${ROOT}/${FAKE1}`, ownRead.self);
+    check("canvas self: and still carries the read", ownRead.data?.organization?.changeset?.edges?.[0]?.node?.id === ROOT, ownRead.error);
+    check("canvas self: none on a changeset it did not attach to", otherRead.self === null, otherRead.self);
+    run.child.stdin.end();
+    await run.exited;
+};
+
+// A board is read when the page opens it, every page of it into one answer.
+scenarios.canvasBoard = async function () {
+    const dir = prepare("canvas-board");
+    const run = startExt(dir, { FAKE_GRAPHQL_DIR: FIXTURES, CANVAS_OPS: JSON.stringify([{ open: { instanceId: "a", input: { changeset: ROOT } } }]) });
+    await until(() => opens(dir).length === 1);
+    const url = opens(dir)[0].result.url;
+    const bad = [await get(url + "board"), await get(url + "board?changeset=bad%20id")];
+    check("board: refuses a missing or bad changeset with 400", bad.every((r) => r.status === 400), bad.map((r) => r.status));
+    const res = await get(url + `board?changeset=${ROOT}`);
+    const body = JSON.parse(res.body || "{}");
+    const messages = body.data?.organization?.changesets?.edges?.[0]?.node?.review?.messageBoard?.messages;
+    check("board: reads every page into one answer, in the order posted", res.status === 200 && body.error === null &&
+        messages?.edges?.map((e) => e.node.id).join(",") === "m1,m2,m3", res.body.slice(0, 300));
+    check("board: the next page starts after the last one's cursor",
+        new RegExp(`graphql begin board \\{"id":"${ROOT}","after":"cursor-2"\\}`).test(fakeLog(dir)), fakeLog(dir));
+    const again = JSON.parse((await get(url + `board?changeset=${ROOT}`)).body || "{}");
+    check("board: a second read is not doubled by the first",
+        again.data?.organization?.changesets?.edges?.[0]?.node?.review?.messageBoard?.messages?.edges?.length === 3, again);
     run.child.stdin.end();
     await run.exited;
 };
