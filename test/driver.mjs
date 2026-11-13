@@ -934,6 +934,28 @@ scenarios.canvasSelf = async function () {
     await run.exited;
 };
 
+// A board is read when the page opens it, every page of it into one answer.
+scenarios.canvasBoard = async function () {
+    const dir = prepare("canvas-board");
+    const run = startExt(dir, { FAKE_GRAPHQL_DIR: FIXTURES, CANVAS_OPS: JSON.stringify([{ open: { instanceId: "a", input: { changeset: ROOT } } }]) });
+    await until(() => opens(dir).length === 1);
+    const url = opens(dir)[0].result.url;
+    const bad = [await get(url + "board"), await get(url + "board?changeset=bad%20id")];
+    check("board: refuses a missing or bad changeset with 400", bad.every((r) => r.status === 400), bad.map((r) => r.status));
+    const res = await get(url + `board?changeset=${ROOT}`);
+    const body = JSON.parse(res.body || "{}");
+    const messages = body.data?.organization?.changesets?.edges?.[0]?.node?.review?.messageBoard?.messages;
+    check("board: reads every page into one answer, in the order posted", res.status === 200 && body.error === null &&
+        messages?.edges?.map((e) => e.node.id).join(",") === "m1,m2,m3", res.body.slice(0, 300));
+    check("board: the next page starts after the last one's cursor",
+        new RegExp(`graphql begin board \\{"id":"${ROOT}","after":"cursor-2"\\}`).test(fakeLog(dir)), fakeLog(dir));
+    const again = JSON.parse((await get(url + `board?changeset=${ROOT}`)).body || "{}");
+    check("board: a second read is not doubled by the first",
+        again.data?.organization?.changesets?.edges?.[0]?.node?.review?.messageBoard?.messages?.edges?.length === 3, again);
+    run.child.stdin.end();
+    await run.exited;
+};
+
 scenarios.canvasReadFails = async function () {
     const dir = prepare("canvas-read-fails");
     const run = startExt(dir, { FAKE_GRAPHQL_DIR: FIXTURES, FAKE_GRAPHQL_FAIL: "1",

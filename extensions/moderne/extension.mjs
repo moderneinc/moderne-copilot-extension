@@ -45,8 +45,9 @@ const CLOSED_RESULTS = ["CLOSED", "ALREADY_ENDED", "NOT_FOUND"];
 // What the canvas reads, and all it may read. ε is the Global Organization, whose changesets are
 // every changeset the user can see. Rows take the fields Moderne's Activity view does: exported
 // data tables, visualizations, and commit jobs with their tallies. Agents are read on the changeset
-// and on each one under it, since an agent can join several. Messages to agents are not read: the
-// Copilot session that sent one already shows it.
+// and on each one under it, since an agent can join several. Of each changeset's message board only
+// the count is read here; BOARD reads one board when the page opens it. Messages to agents are not
+// read: the Copilot session that sent one already shows it.
 // pullRequestStatus asks the SCM once per open pull request, so only PULL_REQUESTS reads it, for
 // one commit job when the page asks.
 const CHANGESET = `
@@ -58,14 +59,7 @@ query ModerneChangeset($id: ID!) {
         node {
           ...Changeset
           parent { __typename id name }
-          review {
-            name
-            agents { ...Agent prompt }
-            messageBoard {
-              topics
-              messages(first: 100) { count edges { node { id topic postedAt message agent { id name tool } } } }
-            }
-          }
+          review { agents { ...Agent prompt } messageBoard { messages(first: 0) { count } } }
         }
       }
     }
@@ -76,7 +70,7 @@ query ModerneChangeset($id: ID!) {
         organization { id name }
         node {
           ...Changeset
-          review { agents { ...Agent } }
+          review { agents { ...Agent } messageBoard { messages(first: 0) { count } } }
         }
       }
     }
@@ -168,6 +162,33 @@ query ModernePullRequests($id: ID!, $commit: ID!) {
 
 fragment PullRequest on PullRequestStatus { state mergeable buildState review { reviewDecision } }`;
 
+// One changeset's message board, read when the page opens it: the team's name, the topics, and the
+// messages in the order posted, 100 at a time.
+const BOARD = `
+query ModerneBoard($id: ID!, $after: String) {
+  organization(id: "ε") {
+    changesets(first: 1, where: { id: { _eq: $id } }) {
+      edges {
+        node {
+          id
+          review {
+            name
+            messageBoard {
+              topics
+              messages(first: 100, after: $after) {
+                count
+                pageInfo { hasNextPage endCursor }
+                edges { node { id topic postedAt message agent { id name tool } } }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}`;
+const BOARD_PAGES = 10; // a board past 1,000 messages shows its first 1,000
+
 const inboxes = new Map(); // inbox directory -> { watcher, timer }
 const attached = new Map(); // changeset id -> { child, address: Promise<string> }
 const pending = new Map(); // messageId from session.send -> path of the message's .taken.json
@@ -200,7 +221,7 @@ const session = await joinSession({
     canvases: [createCanvas({
         id: "moderne-changeset",
         displayName: "Moderne changeset",
-        description: "A Moderne changeset's agents, the changesets under it, and its commits, data tables and message board, read live.",
+        description: "A Moderne changeset, the changesets under it, the agents working on each and their message boards, read live.",
         inputSchema: {
             type: "object",
             properties: {
@@ -830,7 +851,39 @@ async function respond(req, res, id, token, port) {
         const answer = await read(`pulls ${changeset} ${commit}`, PULL_REQUESTS, { id: changeset, commit });
         return send(200, "application/json", JSON.stringify(answer));
     }
+    if (route === "board") {
+        // This changeset's board or the board of one under it.
+        const changeset = changesetIdOf(url.searchParams.get("changeset"));
+        if (!changeset) {
+            return send(400, "text/plain", "Bad request");
+        }
+        return send(200, "application/json", JSON.stringify(await readBoard(changeset)));
+    }
     send(404, "text/plain", "Not found");
+}
+
+// Reads a board a page at a time, up to BOARD_PAGES, into one answer shaped like the first page's.
+// The pages are shared with other reads in flight, so the answer is a copy.
+async function readBoard(id) {
+    let whole = null;
+    let after = null;
+    for (let page = 0; page < BOARD_PAGES; page++) {
+        const answer = await read(`board ${id} ${after ?? ""}`, BOARD, after ? { id, after } : { id });
+        const messages = answer.data?.organization?.changesets?.edges?.[0]?.node?.review?.messageBoard?.messages;
+        if (!whole) {
+            whole = structuredClone(answer);
+        } else if (messages) {
+            whole.data.organization.changesets.edges[0].node.review.messageBoard.messages.edges.push(...messages.edges);
+        }
+        if (answer.error) {
+            whole.error = answer.error;
+        }
+        if (answer.error || !messages?.pageInfo?.hasNextPage) {
+            break;
+        }
+        after = messages.pageInfo.endCursor;
+    }
+    return whole;
 }
 
 // One mod process per question: the panels and the refresh button asking while it runs share it.
