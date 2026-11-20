@@ -17,6 +17,9 @@
 // The moderne-changeset canvas is canvas.html, served from a loopback server, and reads Moderne
 // through `mod graphql` with the fixed queries below.
 //
+// The moderne-install canvas is install.html, served the same way. It shows a Moderne DX install as
+// the Moderne M assembling itself, and reads the install's progress with INSTALL_STATUS_ARGS.
+//
 // stdout is Copilot's JSON-RPC channel, so this never prints. Logs go to stderr, which Copilot
 // keeps in its logs directory.
 import { spawn, spawnSync } from "node:child_process";
@@ -39,6 +42,12 @@ const SWEEP_MS = 3_600_000;
 const WARN_AFTER_FAILED_CLOSES = 3; // a close that fails this many sweeps in a row is said in the timeline
 const STOP_GRACE_MS = 3_000; // Copilot kills an extension 5 seconds after SIGTERM
 const CANVAS_PAGE = new URL("./canvas.html", import.meta.url);
+const INSTALL_PAGE = new URL("./install.html", import.meta.url);
+// How the install canvas reads a Moderne DX install's progress. A placeholder: mod has no such command
+// yet. It prints one JSON object, which statusOf takes the fields of; see the README for its shape.
+const INSTALL_STATUS_ARGS = ["dx", "status", "--json"];
+const STATUS_TIMEOUT_MS = 60_000;
+const INSTALL_PHASES = ["discovering", "ingesting", "indexing", "ready", "failed"];
 // What `mod agent close --json` answers when Moderne has the session closed: by it, before it, or never there.
 const CLOSED_RESULTS = ["CLOSED", "ALREADY_ENDED", "NOT_FOUND"];
 
@@ -237,6 +246,9 @@ const views = new Map(); // changeset id -> Promise<{ server, url }> of the serv
 const panels = new Map(); // canvas instanceId -> changeset id it shows
 const reads = new Map(); // read key -> Promise of its answer, so one mod process serves every asker
 const failedCloses = new Map(); // session address -> closes that failed in a row, in this process
+let installView = null; // Promise<{ server, url }> of the install canvas's server, while a panel shows it
+const installPanels = new Set(); // canvas instanceIds showing the install
+const finalesShown = new Set(); // installs whose finale a panel has played, by their startedAt
 let sweeping = false;
 let stopping = false;
 
@@ -274,6 +286,16 @@ const session = await joinSession({
             const id = panels.get(instanceId);
             panels.delete(instanceId);
             release(id);
+        },
+    }), createCanvas({
+        id: "moderne-install",
+        displayName: "Moderne DX install",
+        description: "A Moderne DX install as it ingests repositories and builds the code search index, read live.",
+        inputSchema: { type: "object", properties: {} },
+        open: openInstall,
+        onClose: ({ instanceId }) => {
+            installPanels.delete(instanceId);
+            releaseInstall();
         },
     })],
 });
@@ -873,8 +895,21 @@ async function serve(id) {
     return { server, url: `http://127.0.0.1:${port}/${token}/` };
 }
 
-async function respond(req, res, id, token, port) {
-    const send = (status, type, body) => {
+// The route a request names, or null when it is not a GET to this server under its token.
+function routeOf(req, token, port) {
+    const url = new URL(req.url, `http://127.0.0.1:${port}`);
+    const [, given, route, ...rest] = url.pathname.split("/");
+    const expected = Buffer.from(token);
+    const actual = Buffer.from(given ?? "");
+    if (req.headers.host !== `127.0.0.1:${port}` || req.method !== "GET" || rest.length > 0 ||
+        actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+        return null;
+    }
+    return { route, url };
+}
+
+function sender(res) {
+    return (status, type, body) => {
         res.writeHead(status, {
             "Content-Type": type,
             "Cache-Control": "no-store",
@@ -883,12 +918,12 @@ async function respond(req, res, id, token, port) {
         });
         res.end(body);
     };
-    const url = new URL(req.url, `http://127.0.0.1:${port}`);
-    const [, given, route, ...rest] = url.pathname.split("/");
-    const expected = Buffer.from(token);
-    const actual = Buffer.from(given ?? "");
-    if (req.headers.host !== `127.0.0.1:${port}` || req.method !== "GET" || rest.length > 0 ||
-        actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
+}
+
+async function respond(req, res, id, token, port) {
+    const send = sender(res);
+    const { route, url } = routeOf(req, token, port) ?? {};
+    if (route === undefined) {
         return send(404, "text/plain", "Not found");
     }
     if (route === "") {
@@ -919,6 +954,145 @@ async function respond(req, res, id, token, port) {
         return send(200, "application/json", JSON.stringify(await readBoard(changeset)));
     }
     send(404, "text/plain", "Not found");
+}
+
+// The install canvas shows the one install this machine's mod knows of, so it takes no input, and every
+// panel showing it shares one server.
+async function openInstall({ instanceId }) {
+    installPanels.add(instanceId);
+    installView ??= serveInstall();
+    try {
+        const { url } = await installView;
+        return { url, title: "Moderne DX install" };
+    } catch (e) {
+        installView = null;
+        throw e;
+    }
+}
+
+function releaseInstall() {
+    if (installPanels.size > 0 || !installView) {
+        return;
+    }
+    const view = installView;
+    installView = null;
+    view.then(({ server }) => {
+        server.close();
+        server.closeAllConnections();
+    }, () => {});
+}
+
+async function serveInstall() {
+    const token = randomBytes(32).toString("base64url");
+    const server = createServer((req, res) => {
+        respondInstall(req, res, token, server.address().port).catch((e) => {
+            log(`install canvas request failed: ${e.message}`);
+            res.destroy();
+        });
+    });
+    await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
+    const { port } = server.address();
+    log(`showing the install on port ${port}`);
+    return { server, url: `http://127.0.0.1:${port}/${token}/` };
+}
+
+// progress answers the install's status and whether its finale has played; finale?install=<startedAt>
+// records that a panel played it, so a panel opened later shows the finished M at once.
+async function respondInstall(req, res, token, port) {
+    const send = sender(res);
+    const { route, url } = routeOf(req, token, port) ?? {};
+    if (route === undefined) {
+        return send(404, "text/plain", "Not found");
+    }
+    if (route === "") {
+        return send(200, "text/html; charset=utf-8", readFileSync(INSTALL_PAGE));
+    }
+    if (route === "progress") {
+        const answer = await readStatus();
+        const finaleShown = !!answer.status?.startedAt && finalesShown.has(answer.status.startedAt);
+        return send(200, "application/json", JSON.stringify({ ...answer, finaleShown }));
+    }
+    if (route === "finale") {
+        const install = url.searchParams.get("install") ?? "";
+        if (!/^[\w:.+-]{1,64}$/.test(install)) {
+            return send(400, "text/plain", "Bad request");
+        }
+        finalesShown.add(install);
+        return send(204, "text/plain", "");
+    }
+    send(404, "text/plain", "Not found");
+}
+
+// One mod process per read, shared by every panel asking while it runs.
+function readStatus() {
+    if (!reads.has("install status")) {
+        reads.set("install status", runStatus().finally(() => reads.delete("install status")));
+    }
+    return reads.get("install status");
+}
+
+// Runs the status command, and answers with the status in it, or why there is none.
+function runStatus() {
+    return new Promise((resolve) => {
+        const answer = (status, error) => resolve({ readAt: new Date().toISOString(), status: status ?? null, error: error ?? null });
+        const mod = findMod();
+        if (!mod) {
+            return answer(null, "Cannot find the Moderne CLI. Install mod, or put it on the PATH.");
+        }
+        const child = spawnMod(mod, INSTALL_STATUS_ARGS);
+        let out = "";
+        let err = "";
+        let timedOut = false;
+        child.stdout.on("data", (data) => (out += data));
+        child.stderr.on("data", (data) => (err += data));
+        child.stdin.on("error", () => {});
+        child.stdin.end();
+        const timer = setTimeout(() => {
+            timedOut = true;
+            kill(child);
+        }, STATUS_TIMEOUT_MS);
+        child.on("error", (e) => {
+            clearTimeout(timer);
+            answer(null, e.message);
+        });
+        child.on("close", (code) => {
+            clearTimeout(timer);
+            const status = code === 0 ? out.split(/\r?\n/).map(statusOf).find(Boolean) : undefined;
+            answer(status, status ? null : timedOut ? `mod ${INSTALL_STATUS_ARGS[0]} did not answer within ${STATUS_TIMEOUT_MS / 1000} seconds.` :
+                code === 0 ? "mod printed no install status." : wentWrong(err) || `mod ${INSTALL_STATUS_ARGS.join(" ")} exited with ${code}.`);
+        });
+    });
+}
+
+// The status in a line of the command's output, with only the fields the page reads, each checked;
+// undefined when the line is not one.
+function statusOf(line) {
+    let read;
+    try {
+        read = JSON.parse(line);
+    } catch {
+        return undefined; // not the status line
+    }
+    if (!INSTALL_PHASES.includes(read?.phase)) {
+        return undefined;
+    }
+    const count = (n) => (Number.isInteger(n) && n >= 0 ? n : null);
+    const time = (t) => (typeof t === "string" && !Number.isNaN(Date.parse(t)) ? t : null);
+    const total = count(read.reposTotal);
+    const done = count(read.reposDone);
+    return {
+        phase: read.phase,
+        reposDone: done === null ? null : total === null ? done : Math.min(done, total),
+        reposTotal: total,
+        indexPercent: typeof read.indexPercent === "number" && read.indexPercent >= 0 ? Math.min(read.indexPercent, 100) : null,
+        latest: (Array.isArray(read.latest) ? read.latest : [])
+            .filter((e) => typeof e?.repo === "string" && e.repo.length <= 200)
+            .slice(0, 4)
+            .map((e) => ({ repo: e.repo, at: time(e.at) })),
+        startedAt: time(read.startedAt),
+        url: typeof read.url === "string" && /^https:\/\//.test(read.url) ? read.url : null,
+        message: typeof read.message === "string" ? read.message.slice(0, 500) : null,
+    };
 }
 
 // Reads a board a page at a time, up to BOARD_PAGES, into one answer shaped like the first page's.

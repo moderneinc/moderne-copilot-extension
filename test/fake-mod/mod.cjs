@@ -12,6 +12,8 @@
 //   FAKE_IGNORE_EOF=1   keep running after stdin EOF (until SIGTERM)
 //   FAKE_EXIT_AFTER_MS  exit 0 on its own this long after opening
 //   FAKE_PICKUP_FAILS=1 with --session: say on stderr it cannot be picked up, and open a new one
+// `mod dx status --json`: prints noise, then the JSON in file FAKE_DX_STATUS (read on each call, so a test can
+// move the install along), after FAKE_DX_DELAY_MS (default 200). FAKE_DX_FAIL=<text> fails with <text> as what went wrong.
 // With --session <id> it picks that session up ("resumed": true); without, it opens 20261111150000-FaKe1.
 const fs = require("fs");
 const path = require("path");
@@ -57,6 +59,21 @@ if (args[0] === "graphql") {
             process.exit(0);
         }, Number(process.env.FAKE_GRAPHQL_DELAY_MS || 300));
     });
+    return;
+}
+
+if (args[0] === "dx" && args[1] === "status") {
+    log(`dx status ${JSON.stringify(args)}`);
+    setTimeout(() => {
+        if (process.env.FAKE_DX_FAIL) {
+            process.stderr.write("[modw] wrapper noise\n\nFAILURE: mod failed with an exception\n\n● What went wrong:\n" +
+                process.env.FAKE_DX_FAIL + "\n\nMOD FAILED in (1s)\n");
+            process.exit(1);
+        }
+        process.stdout.write("noise on stdout before the status\n");
+        process.stdout.write(fs.readFileSync(process.env.FAKE_DX_STATUS, "utf8").trim() + "\n");
+        process.exit(0);
+    }, Number(process.env.FAKE_DX_DELAY_MS || 200));
     return;
 }
 

@@ -64,11 +64,12 @@ export async function joinSession(config = {}) {
         canvases: (config.canvases || []).map((c) => c.declaration),
         configKeys: Object.keys(config),
     });
-    // CANVAS_OPS: array of { open: { instanceId, input } } or { close: { instanceId } }, in order.
+    // CANVAS_OPS: array of { open: { instanceId, input } } or { close: { instanceId } }, in order. An op's canvas
+    // names the canvas by id; the first canvas is the default.
     if (process.env.CANVAS_OPS) {
         setTimeout(async () => {
-            const canvas = config.canvases[0];
             for (const op of JSON.parse(process.env.CANVAS_OPS)) {
+                const canvas = config.canvases.find((c) => c.declaration.id === op.canvas) ?? config.canvases[0];
                 if (op.wait) {
                     await new Promise((r) => setTimeout(r, op.wait));
                     continue;

@@ -1,0 +1,439 @@
+<!doctype html>
+<!--
+  The moderne-install canvas. extension.mjs serves it next to two routes: progress, the install's status
+  as statusOf reads it, and finale, which records that a panel played the finished M.
+  The Moderne M is a field of turning tiles drawn from the M's own shapes. As repositories are ingested,
+  the tiles inside the M lock into squares in their cell's colour and the rest drop away. While the
+  code search index builds, the line M wipes in over them, and the install ends on the clean M.
+  How much of the M is locked follows the share of repositories ingested, not a clock, so the same page
+  serves an install of ten minutes or of days. The surface and text keep the Copilot app's theme tokens;
+  the six cell colours are Moderne brand colours, with Deep Green for Digital Green on light surfaces.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moderne DX install</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    /* Fallbacks for a plain browser; the Copilot app injects its own surface and text tokens. */
+    --mc-bg: #ffffff;
+    --mc-fg: #232342;
+    --mc-muted: #62627a;
+    --mc-border: rgba(35, 35, 66, 0.12);
+    --mc-link: #0046b5;
+    /* The M's cells, light. Digital Green is about 1.5:1 on light surfaces, so the quarter circle is Deep Green. */
+    --m-arc: #1d5937;
+    --m-top-right: #9d5be8;
+    --m-lower-left: #3e7bf6;
+    --m-wedge: #c7e84b;
+    --m-middle-bar: #25d0c0;
+    --m-bottom-bar: #e6399b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-color-mode="light"]):not([data-theme-tone="light"]) {
+      --mc-bg: #0d1117; --mc-fg: #f1f0ea; --mc-muted: #9c9ca8;
+      --mc-border: rgba(240, 240, 246, 0.12); --mc-link: #73aaff;
+      --m-arc: #30f284;
+    }
+  }
+  :root[data-color-mode="dark"], :root[data-theme-tone="dark"] {
+    --mc-bg: #0d1117; --mc-fg: #f1f0ea; --mc-muted: #9c9ca8;
+    --mc-border: rgba(240, 240, 246, 0.12); --mc-link: #73aaff;
+    --m-arc: #30f284;
+  }
+  :root {
+    --surface: var(--background-color-default, var(--mc-bg));
+    --text: var(--text-color-default, var(--mc-fg));
+    --muted: var(--text-color-muted, var(--mc-muted));
+    --border: var(--border-color-default, var(--mc-border));
+    --link: var(--text-color-link, var(--mc-link));
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 24px 16px;
+    background: var(--surface);
+    color: var(--text);
+    font-family: Geist, var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    font-size: 14px;
+    line-height: 24px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 24px;
+  }
+  canvas { display: block; width: min(100%, 60vh, 480px); aspect-ratio: 1; }
+  .status { width: min(100%, 420px); display: flex; flex-direction: column; gap: 12px; }
+  h1 { margin: 0; font-size: 18px; line-height: 24px; font-weight: 500; }
+  p { margin: 0; }
+  .mono { font-family: "Geist Mono", var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; line-height: 18px; }
+  .muted { color: var(--muted); }
+  .phases { display: flex; gap: 10px; }
+  .phase { flex: 1; display: flex; flex-direction: column; gap: 6px; font-size: 12px; line-height: 18px; color: var(--muted); }
+  .phase.active { color: var(--text); }
+  .bar { height: 2px; background: var(--border); position: relative; overflow: hidden; }
+  .bar > i { position: absolute; inset: 0 auto 0 0; width: 0; background: currentColor; transition: width 400ms ease; }
+  ul { list-style: none; margin: 0; padding: 0; min-height: 72px; display: flex; flex-direction: column; justify-content: flex-end; }
+  li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0.6; }
+  li:last-child { opacity: 1; }
+  a { color: var(--link); }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+</style>
+</head>
+<body>
+<canvas id="m" role="img" aria-label="The Moderne M, assembling as the install runs"></canvas>
+<div class="status">
+  <h1 id="headline">Moderne DX install</h1>
+  <p id="sub" class="mono muted">Reading the install from Moderne…</p>
+  <div class="phases" aria-hidden="true">
+    <div class="phase" id="ph-ingest">Ingesting repositories<div class="bar"><i id="bar-ingest"></i></div></div>
+    <div class="phase" id="ph-index">Building code search index<div class="bar"><i id="bar-index"></i></div></div>
+  </div>
+  <ul id="latest" class="mono muted" aria-label="Latest repositories ingested"></ul>
+  <p id="note" class="muted" hidden></p>
+  <p id="open" hidden><a id="open-link" target="_blank" rel="noopener noreferrer">Open code search</a></p>
+  <p id="live" class="sr-only" aria-live="polite"></p>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+
+const ACTIVE_MS = 5_000;  // how often to read while the install runs
+const IDLE_MS = 30_000;   // and once it is ready, has failed, or cannot be read
+const STALL_MS = 30 * 60_000; // no repository finished in this long: the field stops turning and says so
+
+// ---------- the M, from Moderne_M_Logo.pdf, in logo units (about 19 by 18) ----------
+const OUTLINE = "M10.320312 13.535156 L17.851562 13.535156 L17.851562 16.851562 L10.320312 16.851562 Z M5.976562 13.40625 L9.425781 9.957031 L9.425781 16.851562 L2.53125 16.851562 Z M1.894531 0.910156 C5.945312 1.144531 9.179688 4.375 9.410156 8.425781 L1.894531 8.425781 Z M1.894531 16.21875 L1.894531 9.324219 L8.789062 9.324219 Z M17.851562 12.640625 L10.320312 12.640625 L10.320312 9.324219 L17.851562 9.324219 Z M17.851562 1.53125 L17.851562 8.425781 L10.957031 8.425781 Z M18.472656 0.0351562 C18.304688 -0.0351562 18.109375 0.00390625 17.980469 0.132812 L10.257812 7.855469 C9.75 3.441406 5.996094 0 1.449219 0 C1.199219 0 1 0.199219 0.996094 0.449219 L0.996094 17.300781 C0.996094 17.34375 1.007812 17.386719 1.027344 17.453125 L1.089844 17.566406 C1.132812 17.613281 1.179688 17.660156 1.238281 17.695312 C1.339844 17.738281 1.394531 17.75 1.449219 17.75 L18.300781 17.75 C18.546875 17.75 18.746094 17.546875 18.75 17.300781 L18.75 0.449219 C18.746094 0.269531 18.640625 0.105469 18.472656 0.0351562 Z";
+const CELLS = [
+  ["M1.894531 16.21875 L1.894531 9.324219 L8.789062 9.324219 Z", "--m-lower-left"],
+  ["M5.976562 13.40625 L9.425781 9.957031 L9.425781 16.851562 L2.53125 16.851562 Z", "--m-wedge"],
+  ["M1.894531 0.910156 C5.945312 1.144531 9.179688 4.375 9.410156 8.425781 L1.894531 8.425781 Z", "--m-arc"],
+  ["M10.320312 13.535156 L17.851562 13.535156 L17.851562 16.851562 L10.320312 16.851562 Z", "--m-bottom-bar"],
+  ["M17.851562 12.640625 L10.320312 12.640625 L10.320312 9.324219 L17.851562 9.324219 Z", "--m-middle-bar"],
+  ["M17.851562 1.53125 L17.851562 8.425781 L10.957031 8.425781 Z", "--m-top-right"],
+].map(([d, token]) => ({ path: new Path2D(d), token, colour: "#888" }));
+const CENTRE = { x: 9.873, y: 8.875 };
+const outline = new Path2D(OUTLINE);
+
+// ---------- the look, as set in the design review ----------
+const LOOK = {
+  grid: 14,          // tiles across the field
+  span: 24,          // how far the field reaches, in logo units
+  gap: 0.06,         // between tiles, as a share of a tile
+  fieldOpacity: 0.9,
+  turnsPerSecond: 0.42,
+  snap: 3,           // how quickly a tile's quarter turn snaps
+  radius: 0.1,       // corner rounding of a locked square, as a share of a tile
+};
+
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+
+// The tiles are seeded, so every panel and every install draws the same field.
+const probe = document.createElement("canvas").getContext("2d");
+const tiles = [];
+{
+  let seed = 11;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647), (seed - 1) / 2147483646);
+  const u = LOOK.span / LOOK.grid;
+  for (let gy = 0; gy < LOOK.grid; gy++) {
+    for (let gx = 0; gx < LOOK.grid; gx++) {
+      const x = CENTRE.x - LOOK.span / 2 + (gx + 0.5) * u;
+      const y = CENTRE.y - LOOK.span / 2 + (gy + 0.5) * u;
+      tiles.push({ x, y, cell: CELLS.findIndex((c) => probe.isPointInPath(c.path, x, y)),
+        turn: Math.floor(rnd() * 4), phase: rnd() * 3, rank: rnd() * 0.92, shape: Math.floor(rnd() * 3), pop: rnd() });
+    }
+  }
+}
+const TILE = LOOK.span / LOOK.grid;
+
+// ---------- what the page knows ----------
+let status = null;       // the install's status from the last read that had one
+let readError = null;    // why the last read fell short
+let finaleShown = false; // a panel already played this install's finale
+let reading = false;
+let timer = null;
+
+// ---------- what the drawing shows, eased toward the status ----------
+const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+const view = {
+  started: null,   // when the intro began, in seconds of page time
+  locked: 0,       // share of the M locked, eased toward lockTarget()
+  wipe: 0,         // share of the line M drawn in, eased toward wipeTarget()
+  turning: 1,      // 1 while tiles turn, easing to 0 when the install stalls, fails or ends
+  spin: 0,         // turns made so far, so a stop slows the tiles rather than rewinding them
+  indexingSince: null,
+  reported: false, // told the extension the finale played
+};
+const INTRO = 1.0, BURST = 1.6;
+
+function lockTarget() {
+  if (!status) return 0;
+  if (status.phase === "ingesting") return status.reposTotal ? status.reposDone / status.reposTotal : 0;
+  if (status.phase === "indexing" || status.phase === "ready") return 1;
+  return view.locked; // discovering stays empty; failed keeps what it had
+}
+
+function wipeTarget(now) {
+  if (!status) return 0;
+  if (status.phase === "ready") return 1;
+  if (status.phase !== "indexing") return status.phase === "failed" ? view.wipe : 0;
+  if (status.indexPercent !== null) return status.indexPercent / 100;
+  // No percentage: the line creeps in and never claims to be done.
+  return 0.85 * (1 - Math.exp(-(now - (view.indexingSince ?? now)) / 120));
+}
+
+function stalled() {
+  if (status?.phase !== "ingesting") return false;
+  const at = Date.parse(status.latest?.[0]?.at ?? "");
+  return Number.isFinite(at) && Date.now() - at > STALL_MS;
+}
+
+// ---------- drawing ----------
+const canvas = $("m");
+const ctx = canvas.getContext("2d");
+let colours = { text: "#888" };
+
+function readColours() {
+  const style = getComputedStyle(document.documentElement);
+  colours.text = getComputedStyle(document.body).color;
+  for (const c of CELLS) c.colour = style.getPropertyValue(c.token).trim() || "#888";
+}
+
+function size() {
+  const px = Math.round(canvas.clientWidth * (window.devicePixelRatio || 1));
+  if (canvas.width !== px) canvas.width = canvas.height = px;
+}
+
+function fieldShape(tile) {
+  ctx.beginPath();
+  if (tile.shape === 0) { // quarter circle
+    ctx.moveTo(-0.5, -0.5); ctx.lineTo(0.5, -0.5); ctx.arc(-0.5, -0.5, 1, 0, Math.PI / 2); ctx.closePath();
+  } else if (tile.shape === 1) { // half circle
+    ctx.moveTo(-0.5, -0.5); ctx.arc(0, -0.5, 0.5, 0, Math.PI); ctx.closePath();
+  } else { // triangle
+    ctx.moveTo(-0.5, -0.5); ctx.lineTo(0.5, -0.5); ctx.lineTo(-0.5, 0.5); ctx.closePath();
+  }
+}
+
+function lockedSquare() {
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(-0.5, -0.5, 1, 1, LOOK.radius); else ctx.rect(-0.5, -0.5, 1, 1);
+}
+
+function mix(a, b, t) {
+  const rgb = (c) => { probe.fillStyle = c; const h = probe.fillStyle; return h.startsWith("#") ? [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)) : (h.match(/\d+/g) || [0, 0, 0]).slice(0, 3).map(Number); };
+  const x = rgb(a), y = rgb(b);
+  return `rgb(${x.map((v, i) => Math.round(lerp(v, y[i], t))).join(",")})`;
+}
+
+function draw(now) {
+  const W = canvas.width;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, W, W);
+  if (view.started === null) return;
+  const t = now - view.started;
+  const scale = W / 28;
+  ctx.save();
+  ctx.translate(W / 2, W / 2); ctx.scale(scale, scale); ctx.translate(-CENTRE.x, -CENTRE.y);
+
+  const burst = clamp((t - INTRO) / BURST);
+  const failed = status?.phase === "failed";
+  for (const tile of tiles) {
+    if (t < INTRO) break;
+    let size, lock = 0;
+    if (t < INTRO + BURST) {
+      size = ease(clamp(burst * 1.6 - tile.pop * 0.6));
+    } else {
+      const e = ease(clamp((view.locked - tile.rank) / 0.08));
+      if (tile.cell >= 0) { lock = e; size = 1; } else { size = 1 - e; }
+    }
+    if (size <= 0.01) continue;
+    // Colour drains out of the locked tiles behind the line M as it wipes in.
+    const alpha = tile.cell >= 0 ? 1 - clamp((ease(view.wipe) * 1.3 - (tile.x - 1) / 18 - 0.02) / 0.22) : 1;
+    if (alpha <= 0.01) continue;
+    const s = view.spin + tile.phase;
+    const turn = reduced.matches ? tile.turn * Math.PI / 2
+      : (tile.turn + Math.floor(s) + ease(clamp((s % 1) * LOOK.snap))) * Math.PI / 2;
+    ctx.save();
+    ctx.translate(tile.x, tile.y);
+    ctx.rotate(turn * (1 - lock));
+    const k = TILE * (1 - LOOK.gap) * size;
+    ctx.scale(k, k);
+    if (lock < 1) {
+      ctx.globalAlpha = alpha * (1 - lock) * LOOK.fieldOpacity * (failed ? 0.35 : 1);
+      ctx.fillStyle = tile.cell >= 0 && lock > 0 ? mix(colours.text, CELLS[tile.cell].colour, lock) : colours.text;
+      fieldShape(tile); ctx.fill();
+    }
+    if (lock > 0) {
+      ctx.globalAlpha = alpha * lock * (failed ? 0.35 : 1);
+      ctx.fillStyle = CELLS[tile.cell].colour;
+      lockedSquare(); ctx.fill();
+    }
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+
+  // The line M: whole at the start, gone with the burst, wiped back in while the index builds.
+  let a = 0, wipe = 1;
+  if (t < INTRO) a = 1;
+  else if (t < INTRO + BURST) a = 1 - clamp(burst * 2);
+  else if (view.wipe > 0) { a = 1; wipe = view.wipe; }
+  if (a > 0) {
+    ctx.beginPath(); ctx.rect(0.9, -1, 18 * ease(wipe), 20); ctx.clip();
+    ctx.globalAlpha = a; ctx.fillStyle = colours.text; ctx.fill(outline, "nonzero");
+  }
+  ctx.restore();
+}
+
+// ---------- the frame loop: about 30 a second, none while hidden, none once the M is finished ----------
+let last = null, frameAt = 0, looping = false;
+function settled() {
+  return status && (status.phase === "ready" || status.phase === "failed") &&
+    Math.abs(view.locked - lockTarget()) < 0.001 && Math.abs(view.wipe - wipeTarget(0)) < 0.001 && view.turning < 0.001;
+}
+function frame(ms) {
+  const now = ms / 1000;
+  if (now - frameAt < 1 / 31) { requestAnimationFrame(frame); return; }
+  const dt = last === null ? 0 : Math.min(0.1, now - last);
+  last = now; frameAt = now;
+  if (view.started !== null && now - view.started >= INTRO + BURST) {
+    view.locked += (lockTarget() - view.locked) * Math.min(1, dt * 3);
+    view.wipe += (wipeTarget(now) - view.wipe) * Math.min(1, dt * 1.5);
+  }
+  const still = !status || status.phase === "failed" || stalled() || (status.phase === "ready" && view.wipe > 0.999);
+  view.turning += ((still ? 0 : 1) - view.turning) * Math.min(1, dt * 1.5);
+  view.spin += dt * LOOK.turnsPerSecond * view.turning;
+  size();
+  draw(now);
+  if (status?.phase === "ready" && view.wipe > 0.999 && !view.reported && status.startedAt) {
+    view.reported = true;
+    fetch(`finale?install=${encodeURIComponent(status.startedAt)}`, { cache: "no-store" }).catch(() => {});
+  }
+  if (settled()) { looping = false; last = null; return; }
+  requestAnimationFrame(frame);
+}
+function loop() {
+  if (!looping) { looping = true; requestAnimationFrame(frame); }
+}
+
+// ---------- the words ----------
+function ago(at) {
+  const ms = Date.now() - Date.parse(at);
+  if (!Number.isFinite(ms)) return "";
+  const min = Math.round(ms / 60_000);
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  const h = Math.round(min / 60);
+  return h < 48 ? `${h} h ago` : `${Math.round(h / 24)} days ago`;
+}
+const n = (v) => (v ?? 0).toLocaleString();
+
+function render() {
+  let head = "Moderne DX install", sub = "", note = "";
+  if (!status) {
+    head = readError ? "Can't read the install" : "Moderne DX install";
+    sub = readError ?? "Reading the install from Moderne…";
+  } else {
+    const s = status;
+    if (s.phase === "discovering") { head = "Finding repositories"; sub = s.message ?? "Connecting to GitHub"; }
+    else if (s.phase === "ingesting") {
+      head = "Ingesting repositories";
+      sub = s.reposTotal ? `${n(s.reposDone)} of ${n(s.reposTotal)} repositories` : `${n(s.reposDone)} repositories`;
+      if (stalled()) note = `No repositories have finished in ${ago(s.latest[0].at).replace(" ago", "")}.`;
+    } else if (s.phase === "indexing") {
+      head = "Building code search index";
+      sub = s.indexPercent !== null ? `${Math.floor(s.indexPercent)}% indexed` : "Indexing. No estimate yet.";
+    } else if (s.phase === "ready") {
+      head = "Moderne DX is ready";
+      sub = s.reposTotal ? `${n(s.reposTotal)} repositories, searchable` : "Code search is ready";
+    } else {
+      head = "The install stopped";
+      sub = s.message ?? "mod reported that the install failed.";
+    }
+    if (readError) note = `Couldn't refresh: ${readError}`;
+  }
+  $("headline").textContent = head;
+  $("sub").textContent = sub;
+  $("note").textContent = note;
+  $("note").hidden = !note;
+
+  const phase = status?.phase;
+  $("ph-ingest").classList.toggle("active", phase === "ingesting" || phase === "discovering");
+  $("ph-index").classList.toggle("active", phase === "indexing");
+  $("bar-ingest").style.width = `${100 * (phase === "indexing" || phase === "ready" ? 1 : status?.reposTotal ? status.reposDone / status.reposTotal : 0)}%`;
+  $("bar-index").style.width = `${phase === "ready" ? 100 : phase === "indexing" && status.indexPercent !== null ? status.indexPercent : 0}%`;
+
+  const latest = phase === "ready" ? [] : status?.latest ?? [];
+  $("latest").replaceChildren(...latest.slice().reverse().map((e) => {
+    const li = document.createElement("li");
+    li.textContent = e.at ? `${e.repo}, ${ago(e.at)}` : e.repo;
+    return li;
+  }));
+  const url = phase === "ready" ? status.url : null;
+  $("open").hidden = !url;
+  if (url) $("open-link").href = url;
+  $("live").textContent = `${head}. ${sub}`;
+}
+
+// ---------- reading ----------
+async function read() {
+  if (reading) return;
+  reading = true;
+  clearTimeout(timer);
+  let answer;
+  try {
+    const res = await fetch("progress", { cache: "no-store" });
+    answer = res.ok ? await res.json() : { error: `The canvas server answered ${res.status}.` };
+  } catch (e) {
+    answer = { error: `The canvas server did not answer: ${e.message}` };
+  }
+  reading = false;
+  readError = answer.error || null;
+  if (answer.status) {
+    const first = !status;
+    if (answer.status.phase === "indexing" && status?.phase !== "indexing") view.indexingSince = performance.now() / 1000;
+    status = answer.status;
+    finaleShown = !!answer.finaleShown;
+    if (first) begin();
+  }
+  render();
+  loop();
+  schedule();
+}
+
+// The first status starts the drawing. An install whose finale a panel already played opens on the
+// finished M; one that is running plays the intro, then catches up to where the install is.
+function begin() {
+  const now = performance.now() / 1000;
+  if (status.phase === "ready" && finaleShown) {
+    view.started = now - INTRO - BURST;
+    view.locked = 1; view.wipe = 1; view.turning = 0; view.reported = true;
+  } else {
+    view.started = reduced.matches ? now - INTRO - BURST : now;
+  }
+}
+
+function schedule() {
+  clearTimeout(timer);
+  const running = status && status.phase !== "ready" && status.phase !== "failed" && !readError;
+  timer = setTimeout(() => (document.hidden ? schedule() : read()), running ? ACTIVE_MS : IDLE_MS);
+}
+
+// Theme: Copilot sets data-color-mode or data-theme-tone, and the system scheme is the fallback.
+new MutationObserver(() => { readColours(); loop(); last = null; draw(performance.now() / 1000); })
+  .observe(document.documentElement, { attributes: true, attributeFilter: ["data-color-mode", "data-theme-tone", "style", "class"] });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColours(); loop(); });
+reduced.addEventListener("change", loop);
+window.addEventListener("resize", () => { size(); loop(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { last = null; loop(); } });
+
+readColours();
+size();
+read();
+</script>
+</body>
+</html>

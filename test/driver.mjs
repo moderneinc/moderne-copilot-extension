@@ -58,6 +58,7 @@ function prepare(name, transform) {
     const source = readFileSync(join(SRC, "extension.mjs"), "utf8");
     writeFileSync(EXT, transform ? transform(source) : source);
     writeFileSync(join(EXT_DIR, "canvas.html"), readFileSync(join(SRC, "canvas.html")));
+    writeFileSync(join(EXT_DIR, "install.html"), readFileSync(join(SRC, "install.html")));
     return dir;
 }
 
@@ -910,6 +911,84 @@ scenarios.canvasServe = async function () {
     const pulls = await get(url + `pulls?changeset=20261111161851-wZo95&commit=${COMMIT}`);
     check("canvas: pulls answers the pull request state", pulls.status === 200 && /"state":"OPEN"/.test(pulls.body), pulls.body.slice(0, 300));
     check("canvas: nothing on stdout", run.stdout === "", run.stdout);
+    run.child.stdin.end();
+    await run.exited;
+};
+
+// The install canvas: one server for every panel, a progress route that reads the install's status with
+// `mod dx status --json` and keeps only the fields it knows, and a finale route that panels opened later read.
+scenarios.canvasInstall = async function () {
+    const dir = prepare("canvas-install");
+    const statusFile = join(dir, "dx-status.json");
+    const setStatus = (s) => writeFileSync(statusFile, JSON.stringify(s));
+    setStatus({ phase: "ingesting", reposDone: 164, reposTotal: 380, indexPercent: null, startedAt: "2026-11-20T15:00:00.000Z",
+        latest: [{ repo: "acme/payments-api", at: "2026-11-20T15:20:00.000Z" }, { repo: 7 }], secret: "not passed on" });
+    const run = startExt(dir, {
+        FAKE_DX_STATUS: statusFile,
+        CANVAS_OPS: JSON.stringify([
+            { canvas: "moderne-install", open: { instanceId: "a", input: {} } },
+            { canvas: "moderne-install", open: { instanceId: "b" } },
+        ]),
+    });
+    await until(() => opens(dir).length === 2);
+    const declared = records(dir).find((r) => r.kind === "join").canvases;
+    check("install: declared as a second canvas, moderne-install, Moderne DX install, no required input",
+        declared.length === 2 && declared[1].id === "moderne-install" && declared[1].displayName === "Moderne DX install" &&
+        !declared[1].inputSchema.required, declared[1]);
+    const [url, again] = opens(dir).map((r) => r.result.url);
+    check("install: open answers a loopback URL with a token path", /^http:\/\/127\.0\.0\.1:\d+\/[\w-]{43}\/$/.test(url), url);
+    check("install: every panel shares the one server", url === again, [url, again]);
+    check("install: title", opens(dir)[0].result.title === "Moderne DX install", opens(dir)[0].result);
+
+    const page = await get(url);
+    check("install: serves the page", page.status === 200 && page.body.includes("<title>Moderne DX install</title>"), page.status);
+    check("install: no-store, nosniff, no-referrer", page.headers["cache-control"] === "no-store" &&
+        page.headers["x-content-type-options"] === "nosniff" && page.headers["referrer-policy"] === "no-referrer", page.headers);
+
+    const first = JSON.parse((await get(url + "progress")).body || "{}");
+    check("install: progress answers the status mod printed", first.error === null && first.status?.phase === "ingesting" &&
+        first.status.reposDone === 164 && first.status.reposTotal === 380 && iso(first.readAt), first);
+    check("install: keeps only the fields it knows, each checked", first.status && !("secret" in first.status) &&
+        sameJson(first.status.latest, [{ repo: "acme/payments-api", at: "2026-11-20T15:20:00.000Z" }]), first.status);
+    check("install: ran mod dx status --json", /dx status \["dx","status","--json"\]/.test(fakeLog(dir)), fakeLog(dir));
+    check("install: finale not shown yet", first.finaleShown === false, first.finaleShown);
+
+    setStatus({ phase: "ingesting", reposDone: 900, reposTotal: 380, indexPercent: 250, url: "javascript:alert(1)" });
+    const odd = JSON.parse((await get(url + "progress")).body || "{}").status;
+    check("install: clamps counts and percentages, refuses a non-https url",
+        odd?.reposDone === 380 && odd.indexPercent === 100 && odd.url === null, odd);
+
+    setStatus({ phase: "no such phase" });
+    const unknown = JSON.parse((await get(url + "progress")).body || "{}");
+    check("install: a status with no phase it knows is no status", unknown.status === null && /no install status/.test(unknown.error), unknown);
+
+    setStatus({ phase: "ready", reposDone: 380, reposTotal: 380, startedAt: "2026-11-20T15:00:00.000Z", url: "https://moderne.example/search" });
+    const bad = [await get(url + "finale"), await get(url + "finale?install=a%20b")];
+    check("install: finale refuses a missing or bad install with 400", bad.every((r) => r.status === 400), bad.map((r) => r.status));
+    const marked = await get(url + "finale?install=2026-11-20T15%3A00%3A00.000Z");
+    const ready = JSON.parse((await get(url + "progress")).body || "{}");
+    check("install: once a panel played the finale, progress says so", marked.status === 204 && ready.finaleShown === true &&
+        ready.status.url === "https://moderne.example/search", { marked: marked.status, ready });
+
+    const refusals = [await get(url.replace(/\/[\w-]{43}\//, "/nope/") + "progress"), await get(url + "progress", { host: "evil.example" }),
+        await get(url + "progress", { method: "POST" }), await get(url + "changeset")];
+    check("install: refuses a wrong token, host, method or route with 404", refusals.every((r) => r.status === 404), refusals.map((r) => r.status));
+    check("install: nothing on stdout", run.stdout === "", run.stdout);
+    run.child.stdin.end();
+    await run.exited;
+};
+
+// The install canvas says what went wrong when mod cannot read the install.
+scenarios.canvasInstallFails = async function () {
+    const dir = prepare("canvas-install-fails");
+    const run = startExt(dir, {
+        FAKE_DX_FAIL: "This machine has no Moderne DX install.",
+        CANVAS_OPS: JSON.stringify([{ canvas: "moderne-install", open: { instanceId: "a" } }]),
+    });
+    await until(() => opens(dir).length === 1);
+    const body = JSON.parse((await get(opens(dir)[0].result.url + "progress")).body || "{}");
+    check("install fails: progress answers mod's reason without the wrapper's noise",
+        body.status === null && body.error === "This machine has no Moderne DX install.", body);
     run.child.stdin.end();
     await run.exited;
 };
