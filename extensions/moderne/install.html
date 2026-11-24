@@ -144,11 +144,15 @@ const tiles = [];
       const x = CENTRE.x - LOOK.span / 2 + (gx + 0.5) * u;
       const y = CENTRE.y - LOOK.span / 2 + (gy + 0.5) * u;
       tiles.push({ x, y, cell: CELLS.findIndex((c) => probe.isPointInPath(c.path, x, y)),
-        turn: Math.floor(rnd() * 4), phase: rnd() * 3, rank: rnd() * 0.92, shape: Math.floor(rnd() * 3), pop: rnd() });
+        turn: Math.floor(rnd() * 4), phase: rnd() * 3, rank: rnd(), shape: Math.floor(rnd() * 3), pop: rnd(), lockedAt: null });
     }
   }
 }
 const TILE = LOOK.span / LOOK.grid;
+// A tile locks (or drops away) once the share ingested passes its rank, over LOCK_S seconds. Timing the
+// lock, rather than tying it to the share, keeps a coarse install (a dozen repositories) from leaving
+// tiles frozen halfway between repositories.
+const LOCK_S = 0.7;
 
 // ---------- what the page knows ----------
 let status = null;       // the install's status from the last read that had one
@@ -248,7 +252,8 @@ function draw(now) {
     if (t < INTRO + BURST) {
       size = ease(clamp(burst * 1.6 - tile.pop * 0.6));
     } else {
-      const e = ease(clamp((view.locked - tile.rank) / 0.08));
+      if (tile.lockedAt === null && view.locked >= tile.rank) tile.lockedAt = now;
+      const e = tile.lockedAt === null ? 0 : ease(clamp((now - tile.lockedAt) / LOCK_S));
       if (tile.cell >= 0) { lock = e; size = 1; } else { size = 1 - e; }
     }
     if (size <= 0.01) continue;
@@ -292,6 +297,8 @@ function draw(now) {
 // ---------- the frame loop: about 30 a second, none while hidden, none once the M is finished ----------
 let last = null, frameAt = 0, looping = false;
 function settled() {
+  const now = performance.now() / 1000;
+  if (tiles.some((tile) => tile.lockedAt !== null && now - tile.lockedAt < LOCK_S)) return false;
   return status && (status.phase === "ready" || status.phase === "failed") &&
     Math.abs(view.locked - lockTarget()) < 0.001 && Math.abs(view.wipe - wipeTarget(0)) < 0.001 && view.turning < 0.001;
 }
@@ -412,6 +419,7 @@ function begin() {
   if (status.phase === "ready" && finaleShown) {
     view.started = now - INTRO - BURST;
     view.locked = 1; view.wipe = 1; view.turning = 0; view.reported = true;
+    for (const tile of tiles) tile.lockedAt = -Infinity;
   } else {
     view.started = reduced.matches ? now - INTRO - BURST : now;
   }
