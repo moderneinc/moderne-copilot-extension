@@ -1131,7 +1131,10 @@ scenarios.codeGraphServe = async function () {
     check("code graph: closed once no panel shows it", (await get(url)).status === 0);
     run.child.kill("SIGTERM");
     const exit = await run.exited;
-    check("code graph: SIGTERM still stops it with code 0", exit.code === 0, exit);
+    // Node on Windows ends a process it signals at once, with no handler run, so there is no code to check.
+    if (!WINDOWS) {
+        check("code graph: SIGTERM still stops it with code 0", exit.code === 0, exit);
+    }
 };
 
 // A panel opened before the build: the stream waits for a run, and the build's run comes as it starts.
