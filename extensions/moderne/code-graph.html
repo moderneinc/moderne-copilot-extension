@@ -1,0 +1,54 @@
+<!doctype html>
+<!--
+  The moderne-code-graph canvas. code-graph.mjs serves it beside the script of @moderneinc/code-graph
+  and, under code-graph/, the stream of the working set's latest build. The view fills the panel and
+  writes its own status line, which says it is waiting until a build starts. Its colours follow the
+  surface behind it, which is the Copilot app's, light or dark.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moderne code graph</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    /* Fallbacks for a plain browser; the Copilot app injects its own surface and text tokens. */
+    --cg-bg: #ffffff;
+    --cg-fg: #232342;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-color-mode="light"]):not([data-theme-tone="light"]) {
+      --cg-bg: #0d1117;
+      --cg-fg: #f1f0ea;
+    }
+  }
+  :root[data-color-mode="dark"], :root[data-theme-tone="dark"] {
+    --cg-bg: #0d1117;
+    --cg-fg: #f1f0ea;
+  }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--background-color-default, var(--cg-bg));
+    color: var(--text-color-default, var(--cg-fg));
+    font-family: Geist, var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    /* What the view writes code names in. */
+    --code-graph-font-mono: "Geist Mono", var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  }
+  #graph { position: fixed; inset: 0; }
+</style>
+</head>
+<body>
+<div id="graph"></div>
+<script src="code-graph.iife.js"></script>
+<script>
+  const { CodeGraphView, EventSourceSource } = ModerneCodeGraph;
+  const view = new CodeGraphView(document.getElementById("graph"), { status: true });
+  // Relative to this page, so under its token: the extension serves the stream there.
+  view.setSource(new EventSourceSource("code-graph/events"));
+  // The Copilot app marks its theme on the root element. The view watches data-theme, class and
+  // style there, and this covers the app's own attributes too.
+  new MutationObserver(() => view.refreshTheme()).observe(document.documentElement, { attributes: true });
+</script>
+</body>
+</html>
