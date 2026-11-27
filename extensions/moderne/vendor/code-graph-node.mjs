@@ -5024,6 +5024,8 @@ function encodeBatch(batch) {
 	return wire;
 }
 // src/node/sse.ts
+/** Milliseconds a stream waits after a read fails before it opens the database again. */
+var RETRY_AFTER_ERROR = 500;
 /** Writes an event id: the run's id, then the reader's cursor. */
 function eventId(runId, cursor) {
 	const c = cursor;
@@ -5158,26 +5160,36 @@ async function streamEvents(res, options) {
 				reader = new CodeGraphReader(directory, resume ? { cursor: resume.cursor } : {});
 				fresh = !resume;
 			}
-			if (reader && fresh && reader.hasDatabase) {
-				const overview = await reader.overviewInSteps(async () => {
-					await new Promise((resolve) => setImmediate(resolve));
-					if (abort.signal.aborted) throw new Error("The stream closed.");
-				});
-				await send(overview, overview.run ? eventId(overview.run.id, reader.cursor) : null);
-				fresh = false;
-				resume = null;
-			} else if (reader && !fresh) {
-				const batch = reader.poll();
-				const run = reader.runRecord;
-				if (resume && run && run.id !== resume.runId) {
-					reader.close();
-					reader = new CodeGraphReader(directory);
+			try {
+				if (reader && fresh && reader.hasDatabase) {
+					const overview = await reader.overviewInSteps(async () => {
+						await new Promise((resolve) => setImmediate(resolve));
+						if (abort.signal.aborted) throw new Error("The stream closed.");
+					});
+					await send(overview, overview.run ? eventId(overview.run.id, reader.cursor) : null);
+					fresh = false;
 					resume = null;
-					fresh = true;
-					continue;
+				} else if (reader && !fresh) {
+					const batch = reader.poll();
+					const run = reader.runRecord;
+					if (resume && run && run.id !== resume.runId) {
+						reader.close();
+						reader = new CodeGraphReader(directory);
+						resume = null;
+						fresh = true;
+						continue;
+					}
+					resume = null;
+					if (batch) await send(batch, run ? eventId(run.id, reader.cursor) : null);
 				}
+			} catch {
+				if (abort.signal.aborted) break;
+				reader?.close();
+				reader = directory ? new CodeGraphReader(directory) : null;
 				resume = null;
-				if (batch) await send(batch, run ? eventId(run.id, reader.cursor) : null);
+				fresh = true;
+				await sleep(Math.max(interval, RETRY_AFTER_ERROR), abort.signal);
+				continue;
 			}
 			if (Date.now() - lastWrite > keepAlive) await write(": still here\n\n");
 			if (!reader?.behind) await sleep(interval, abort.signal);
