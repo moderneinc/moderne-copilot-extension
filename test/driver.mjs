@@ -8,7 +8,7 @@ import { spawn } from "node:child_process";
 import { request } from "node:http";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, symlinkSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = join(HERE, "..", "extensions", "moderne");
@@ -58,6 +58,10 @@ function prepare(name, transform) {
     const source = readFileSync(join(SRC, "extension.mjs"), "utf8");
     writeFileSync(EXT, transform ? transform(source) : source);
     writeFileSync(join(EXT_DIR, "canvas.html"), readFileSync(join(SRC, "canvas.html")));
+    for (const file of ["code-graph.mjs", "code-graph.html"]) {
+        writeFileSync(join(EXT_DIR, file), readFileSync(join(SRC, file)));
+    }
+    cpSync(join(SRC, "vendor"), join(EXT_DIR, "vendor"), { recursive: true });
     return dir;
 }
 
@@ -1014,6 +1018,146 @@ scenarios.canvasLifetime = async function () {
     run.child.kill("SIGTERM");
     const exit = await run.exited;
     check("lifetime: SIGTERM still stops it with code 0", exit.code === 0, exit);
+};
+
+// The vendored Node reader of @moderneinc/code-graph, which can also write made-up runs into a working set.
+const codeGraphReader = () => import(pathToFileURL(join(SRC, "vendor", "code-graph-node.mjs")).href);
+
+// The first event of a server-sent event stream, parsed, or what came back when there was none within ms.
+function firstEvent(url, ms = 10_000) {
+    return new Promise((resolve) => {
+        const u = new URL(url);
+        let settled = false;
+        const settle = (answer) => {
+            if (!settled) {
+                settled = true;
+                clearTimeout(timer);
+                req.destroy();
+                resolve(answer);
+            }
+        };
+        const timer = setTimeout(() => settle({ status: -1, data: null }), ms);
+        const req = request({ host: "127.0.0.1", port: u.port, path: u.pathname + u.search }, (res) => {
+            let text = "";
+            res.on("data", (d) => {
+                text += d;
+                const line = text.split("\n").find((l) => l.startsWith("data: ") && text.includes(`${l}\n`));
+                if (line) {
+                    settle({ status: res.statusCode, type: res.headers["content-type"], data: JSON.parse(line.slice(6)) });
+                }
+            });
+            res.on("end", () => settle({ status: res.statusCode, type: res.headers["content-type"], data: null, body: text }));
+        });
+        req.on("error", (e) => settle({ status: 0, error: e.code }));
+        req.end();
+    });
+}
+
+scenarios.codeGraphServe = async function () {
+    const dir = prepare("code-graph-serve");
+    const workingSet = join(dir, "working-set");
+    const graph = await codeGraphReader();
+    const runDirectory = join(workingSet, ".moderne", "build", graph.commandId());
+    graph.writeSyntheticRun(runDirectory, { repositories: 3, seed: 7 });
+    // A made-up run carries an id of its own, whatever its folder is called.
+    const runId = graph.readRecording(runDirectory).run.id;
+    const open = (instanceId, workingSet) => ({ canvas: "moderne-code-graph", open: { instanceId, input: { workingSet } } });
+    const run = startExt(dir, {
+        CANVAS_OPS: JSON.stringify([
+            open("a", workingSet),
+            open("b", workingSet),
+            open("c", "relative/folder"),
+            open("d", join(dir, "no-such-folder")),
+            { wait: 8000 },
+            { canvas: "moderne-code-graph", close: { instanceId: "a" } },
+            { canvas: "moderne-code-graph", close: { instanceId: "b" } },
+            { wait: 60000 },
+        ]),
+    });
+    await until(() => records(dir).filter((r) => r.kind.startsWith("canvas.")).length === 4);
+    const join_ = records(dir).find((r) => r.kind === "join");
+    const declared = join_.canvases.find((c) => c.id === "moderne-code-graph");
+    check("code graph: declared as moderne-code-graph, Moderne code graph, input { workingSet }",
+        declared?.displayName === "Moderne code graph" && JSON.stringify(declared.inputSchema.required) === '["workingSet"]' &&
+        !declared.actions, declared);
+    console.log(`      (description: ${JSON.stringify(declared?.description)})`);
+    check("code graph: the changeset canvas is still first", join_.canvases[0].id === "moderne-changeset", join_.canvases.map((c) => c.id));
+    const urls = opens(dir).map((r) => r.result.url);
+    check("code graph: open answers a loopback URL with a token path", /^http:\/\/127\.0\.0\.1:\d+\/[\w-]{43}\/$/.test(urls[0]), urls[0]);
+    check("code graph: a second panel on the same working set gets the same URL", urls.length === 2 && urls[0] === urls[1], urls);
+    check("code graph: the title names the working set's folder", opens(dir)[0].result.title === "Code graph of working-set",
+        opens(dir)[0].result);
+    const refused = records(dir).filter((r) => r.kind === "canvas.error").map((r) => r.code);
+    check("code graph: a relative path and a missing folder are refused with a CanvasError",
+        JSON.stringify(refused) === '["invalid_working_set","invalid_working_set"]', refused);
+
+    const url = urls[0];
+    const port = new URL(url).port;
+    const page = await get(url);
+    check("code graph: serves the page", page.status === 200 && page.headers["content-type"] === "text/html; charset=utf-8" &&
+        page.body.includes("<title>Moderne code graph</title>"), page.status);
+    check("code graph: no-store, nosniff, no-referrer, and no CORS headers", page.headers["cache-control"] === "no-store" &&
+        page.headers["x-content-type-options"] === "nosniff" && page.headers["referrer-policy"] === "no-referrer" &&
+        !Object.keys(page.headers).some((h) => h.startsWith("access-control")), page.headers);
+    const script = await get(url + "code-graph.iife.js");
+    check("code graph: serves the view's script", script.status === 200 &&
+        script.headers["content-type"] === "text/javascript; charset=utf-8" && script.body.includes("ModerneCodeGraph"), script.status);
+    const first = await firstEvent(url + "code-graph/events");
+    check("code graph: streams the working set's latest run", first.status === 200 &&
+        String(first.type).startsWith("text/event-stream") && first.data?.run?.[2] === runId, { ...first, data: JSON.stringify(first.data)?.slice(0, 200) });
+    const recording = await get(url + "code-graph/recording");
+    check("code graph: answers the requests beside the stream", recording.status === 200 &&
+        JSON.parse(recording.body || "{}").run?.[2] === runId, recording.status);
+
+    const token = new URL(url).pathname.split("/")[1];
+    const wrongToken = url.replace(token, token.slice(0, -1) + (token.endsWith("A") ? "B" : "A"));
+    const refusals = {
+        "wrong token": await get(wrongToken + "code-graph/recording"),
+        "no token": await get(`http://127.0.0.1:${port}/code-graph/recording`),
+        "Host localhost": await get(url + "code-graph/recording", { host: `localhost:${port}` }),
+        "Host of another site": await get(url + "code-graph.iife.js", { host: "evil.example" }),
+        "POST": await get(url + "code-graph/recording", { method: "POST" }),
+        "unknown route": await get(url + "changeset"),
+        "unknown code graph route": await get(url + "code-graph/database"),
+        "token without slash": await get(url.slice(0, -1)),
+    };
+    for (const [name, res] of Object.entries(refusals)) {
+        check(`code graph: refuses ${name} with 404`, res.status === 404 && !res.body.includes("ModerneCodeGraph") &&
+            !res.body.includes(runId), { status: res.status, body: res.body?.slice(0, 100) });
+    }
+
+    await until(() => records(dir).filter((r) => r.kind === "canvas.close").length === 2, 15_000);
+    await sleep(200);
+    check("code graph: closed once no panel shows it", (await get(url)).status === 0);
+    run.child.kill("SIGTERM");
+    const exit = await run.exited;
+    check("code graph: SIGTERM still stops it with code 0", exit.code === 0, exit);
+};
+
+// A panel opened before the build: the stream waits for a run, and the build's run comes as it starts.
+scenarios.codeGraphFollows = async function () {
+    const dir = prepare("code-graph-follows");
+    const workingSet = join(dir, "working-set");
+    mkdirSync(workingSet, { recursive: true });
+    const run = startExt(dir, {
+        CANVAS_OPS: JSON.stringify([
+            { canvas: "moderne-code-graph", open: { instanceId: "a", input: { workingSet } } },
+            { wait: 60000 },
+        ]),
+    });
+    await until(() => opens(dir).length === 1);
+    const url = opens(dir)[0].result.url;
+    const waiting = firstEvent(url + "code-graph/events", 20_000);
+    await sleep(1500);
+    const graph = await codeGraphReader();
+    const build = graph.simulateRun(workingSet, { repositories: 2, seed: 3, speed: 200 });
+    const first = await waiting;
+    build.stop();
+    check("code graph: a stream opened before the build gets its run once it starts", first.status === 200 &&
+        typeof first.data?.run?.[2] === "string" && build.directory.endsWith(first.data.run[2]),
+        { status: first.status, run: first.data?.run, directory: build.directory });
+    run.child.kill("SIGTERM");
+    await run.exited;
 };
 
 // Not a test: opens the canvas on the changesets in LIVE_CHANGESET (comma-separated) with your own environment,

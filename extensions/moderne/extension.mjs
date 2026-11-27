@@ -17,6 +17,9 @@
 // The moderne-changeset canvas is canvas.html, served from a loopback server, and reads Moderne
 // through `mod graphql` with the fixed queries below.
 //
+// The moderne-code-graph canvas is in code-graph.mjs. It draws what `mod build --code-graph`
+// parses in a working set, while it parses it.
+//
 // stdout is Copilot's JSON-RPC channel, so this never prints. Logs go to stderr, which Copilot
 // keeps in its logs directory.
 import { spawn, spawnSync } from "node:child_process";
@@ -30,6 +33,7 @@ import { homedir, tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import { codeGraphCanvas } from "./code-graph.mjs";
 
 const RESCAN_MS = 5_000; // watch events can be missed
 const ATTACH_TIMEOUT_MS = 120_000; // the first run of mod can download its distribution
@@ -275,7 +279,7 @@ const session = await joinSession({
             panels.delete(instanceId);
             release(id);
         },
-    })],
+    }), codeGraphCanvas(log)],
 });
 
 session.on("user.message", (event) => {
