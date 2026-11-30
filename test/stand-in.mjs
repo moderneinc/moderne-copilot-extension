@@ -5,9 +5,10 @@
 //   STAND_IN_DX=empty node test/stand-in.mjs [folder]
 //
 // It prints a CGP token, and the MODERNE_DX_CGP_URL to start Copilot with. Its CGP answers GET /dx/instance for
-// that token with the DX "github", which staff started ahead of time. Its DX answers /cli/config, trades the
-// token at /cli/token, and serves /cli, a script that only prints, since mod is already installed. It keeps the
-// LSTs mod publishes to /lst/publish in the folder, as a Maven layout.
+// that token with the DX "github", which staff started ahead of time. Its DX answers /cli/config and trades the
+// token at /cli/token. The extension points the mod on the machine at it. Its /cli, which the extension runs only
+// where there is no mod, is a script that only prints. It keeps the LSTs mod publishes to /lst/publish in the
+// folder, as a Maven layout.
 //
 // By default the DX is READY. Its store already holds a repos.csv and a lock that list five repositories of
 // GitHub's github organization, as if mod had published them. They are written only into a folder that has no
@@ -59,7 +60,7 @@ const dx = createServer((req, res) => {
     }
     if (req.method === "GET" && url.pathname === "/cli") {
         res.writeHead(200, { "Content-Type": "text/x-shellscript" });
-        return res.end(`#!/bin/sh\necho "The stand-in DX installs nothing. mod is already on this machine."\n`);
+        return res.end(`#!/bin/sh\necho "The stand-in DX installs nothing. Put mod on the PATH, then unbox again."\n`);
     }
     if (url.pathname.startsWith("/lst/publish/")) {
         if (req.headers.authorization !== `Bearer ${dxToken}`) {

@@ -1,6 +1,6 @@
 ---
 name: unbox-moderne
-description: Unbox a Moderne for a GitHub organization, or add another organization to it. Finds the Moderne DX of the user's Code Genome Project token, installs the Moderne CLI from it, builds the organization's LSTs on this machine and draws the build. Use when the user asks to unbox, set up, initialize, create, start or provision Moderne, or Moderne DX, for a GitHub organization, or to add an organization to their Moderne.
+description: Unbox a Moderne for a GitHub organization, or add another organization to it. Finds the Moderne DX of the user's Code Genome Project token, sets up the Moderne CLI for it, builds the organization's LSTs on this machine and draws the build. Use when the user asks to unbox, set up, initialize, create, start or provision Moderne, or Moderne DX, for a GitHub organization, or to add an organization to their Moderne.
 ---
 
 # Unbox a Moderne
@@ -18,7 +18,7 @@ The token tells Moderne which Moderne is the user's. What the tool asks next dep
 - **LSTs already.** The tool says which GitHub organizations they come from, such as `github.com/github`. Then it asks whether to add another.
 - **No LSTs yet.** The tool asks which GitHub organization to build.
 
-If the user picks Not now, nothing builds. The Moderne CLI is still installed from it. The tool's answer says what it found.
+If the user picks Not now, nothing builds. The Moderne CLI is still set up for it. The tool's answer says what it found.
 
 ## Add another organization
 
@@ -32,13 +32,13 @@ One build runs at a time. If one is still running, the tool says so. Wait for it
 
 The tool returns once the user has answered its questions. Then the `moderne-unbox` canvas shows Moderne coming up. A Moderne that is already running takes moments. One that Moderne started only just now takes a few minutes. Don't wait in a loop and don't poll. The extension sends you a message as each step finishes:
 
-1. Moderne is up, and the Moderne CLI is installed from it, signed in. The extension ran `curl -fsSL <address>/cli | bash` with a token Moderne gave it.
+1. Moderne is up, and the Moderne CLI on this machine uses it. If this machine had `mod`, the extension pointed that mod at Moderne and signed it in with a token Moderne gave it, as Moderne's installer does. Otherwise it installed the CLI with `curl -fsSL <address>/cli | bash`, signed in with that token. The message says which. If the CLI didn't take the token, the message says so too. Tell the user they can sign it in with `mod login`. The build doesn't need it.
 2. The build started: `mod publish ~/moderne/<name> --sync-csv github://github.com/<org> --code-graph`, on this machine. The `moderne-code-graph` canvas draws it as it parses. It takes about a minute for each repository.
 3. The build finished, with how many LSTs were published and how many failed.
 
 If the user added no organization, the first message says so, and no build follows.
 
-If the Moderne CLI is signed in to another Moderne, the canvas asks whether to switch it, and a message tells you so. Tell the user to answer it there.
+If the `mod` on this machine is signed in to another Moderne, the canvas asks whether to switch it, and a message tells you so. Tell the user to answer it there.
 
 Tell the user about each step in a sentence of your own. The extension's messages start with `[Moderne]`, which only tells you they come from the extension and not from the user. Never write that tag to the user. Never print a token. The user signs in to Moderne's web page with the account Moderne gave them.
 

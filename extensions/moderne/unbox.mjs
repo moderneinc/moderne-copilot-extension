@@ -4,8 +4,9 @@
 // tool asks the user for that token, in the host's own dialog or, where the host has none, in the canvas. It
 // asks CGP for the DX of that token. It reads which GitHub organizations the LSTs in the DX's store come from.
 // Then it asks whether to add another organization, or which one to build when the store has none. Then this
-// follows the DX until it is ready and installs the Moderne CLI from it with `curl <url>/cli | bash`, signed in
-// with a token the DX trades for its CGP token. Then it starts
+// follows the DX until it is ready and sets up the Moderne CLI for it, signed in with a token the DX trades for
+// its CGP token. A mod already on this machine is pointed at the DX, as DX's installer does once it has installed
+// one. Where there is none, DX's installer runs: `curl <url>/cli | bash`. Then it starts
 // `mod publish --sync-csv github://github.com/<org> --code-graph` and opens the code graph canvas on it. The
 // agent hears about each of those steps in a message, so it can talk to the user while they happen.
 //
@@ -20,7 +21,7 @@
 // that must name the server. It answers GET, and POST only for the user's answers, from its own page.
 import { spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -35,7 +36,8 @@ const READ_MS = Number(process.env.MODERNE_UNBOX_READ_MS) || 3_000; // the harne
 const PEEK_MS = Number(process.env.MODERNE_UNBOX_PEEK_MS) || 5_000; // how long the tool waits on a running Moderne
 const REQUEST_TIMEOUT_MS = 30_000;
 const LAUNCH_TIMEOUT_MS = 30 * 60_000;
-const INSTALL_TIMEOUT_MS = 20 * 60_000; // the first run of mod downloads its distribution, some 400 MB
+// The first run of mod downloads its distribution, some 400 MB, and its first sign-in syncs the recipe marketplace.
+const INSTALL_TIMEOUT_MS = 20 * 60_000;
 const ORGANIZATION = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const TOKEN = /^\S{8,512}$/;
@@ -43,12 +45,14 @@ const TOKEN = /^\S{8,512}$/;
 const REPOS_CSV = "lst/publish/io/moderne/organization/sources/repos/1.0.0/repos-1.0.0.csv";
 
 // What the user sees while the DX comes up, in order. CGP reports the first two. The weights say how much of
-// the M each step assembles, and `expected` how long it usually takes, in seconds, so the M keeps moving.
+// the M each step assembles, and `expected` how long it usually takes, in seconds, so the M keeps moving. A
+// headline gets the DX's host and the step's own record.
 const STEPS = [
     { id: "name", headline: (host) => `Naming it ${host}`, weight: 0.08, expected: 10 },
     { id: "certificate", headline: () => "Getting its certificate", weight: 0.24, expected: 60 },
     { id: "start", headline: () => "Starting Moderne", weight: 0.37, expected: 120 },
-    { id: "cli", headline: () => "Installing the Moderne CLI", weight: 0.31, expected: 90 },
+    { id: "cli", headline: (host, step) => (step?.how === "point" ? `Pointing the Moderne CLI at ${host}`
+        : `Installing the Moderne CLI from ${host}`), weight: 0.31, expected: 90 },
 ];
 
 const cgpUrl = () => (process.env.MODERNE_DX_CGP_URL || "https://api.codegenomeproject.org").replace(/\/+$/, "");
@@ -100,7 +104,8 @@ export function unbox(getSession) {
         if (!current) {
             return { phase: "ready", headline: "Moderne is ready", detail: host, progress: 1, url: record.url };
         }
-        return { phase: "starting", headline: current.headline(host), detail: host, progress: progressOf(record) };
+        return { phase: "starting", headline: current.headline(host, record.steps?.[current.id]), detail: host,
+            progress: progressOf(record) };
     }
 
     // How much of the M is assembled: the steps done, and some of the one under way, which eases toward its end.
@@ -219,7 +224,7 @@ export function unbox(getSession) {
     const tool = {
         name: "moderne_unbox",
         description: "Unbox a Moderne for a GitHub organization. It finds the user's Moderne DX by their Code Genome Project " +
-            "token, installs the Moderne CLI from it, and builds the organization's LSTs on this machine. Call it again " +
+            "token, sets up the Moderne CLI for it, and builds the organization's LSTs on this machine. Call it again " +
             "to add another GitHub organization to that Moderne. It asks the user for the token and the organization itself, " +
             "so never ask for the token in the conversation. The moderne-unbox canvas shows Moderne coming up. You get a " +
             "message as each step finishes.",
@@ -337,11 +342,11 @@ export function unbox(getSession) {
         const now = record.state === "READY" ? "is already running." : "is still starting. It can take a few minutes.";
         const holds = stored === null ? "" : stored.length ? ` It has LSTs for ${listed(stored)}.` : " It has no LSTs yet.";
         return `Moderne at ${record.url} ${now}${holds} ` + (org
-            ? `Next the Moderne CLI is installed from it. Then the build of ${org} starts on this machine. The moderne-unbox ` +
+            ? `Next the Moderne CLI on this machine is set up for it. Then the build of ${org} starts. The moderne-unbox ` +
               "canvas shows it. You get a message as each finishes. Tell the user what is happening, and don't wait in a loop."
-            : "The user chose not to build a GitHub organization now, so no build starts. Next the Moderne CLI is installed " +
-              "from it. The moderne-unbox canvas shows it. You get a message once it is installed. To add an organization " +
-              "later, call moderne_unbox again.");
+            : "The user chose not to build a GitHub organization now, so no build starts. Next the Moderne CLI on this " +
+              "machine is set up for it. The moderne-unbox canvas shows it. You get a message once it is. To add an " +
+              "organization later, call moderne_unbox again.");
     }
 
     // Called again for a Moderne this machine unboxed, with the CLI signed in to it. No token, and no CGP.
@@ -555,7 +560,7 @@ export function unbox(getSession) {
         // answer that it has none.
         await mark(record, "start", () => untilUp(record, until));
         const installed = record.steps.cli?.state === "DONE" ? null : await mark(record, "cli", () => installCli(record, token));
-        tell(`Moderne is up at ${record.url}. The Moderne CLI is installed on this machine and signed in to it. ` +
+        tell(`Moderne is up at ${record.url}. ${cliNow(record)} ` +
             "The user signs in to its web page with the account Moderne gave them." + (record.organization ? ""
             : " The user chose not to build a GitHub organization, so no build started. To add one, call moderne_unbox again."));
         if (!record.organization) {
@@ -565,7 +570,7 @@ export function unbox(getSession) {
         tell(await startBuild(record, record.organization, installed ?? await tenantToken()));
     }
 
-    // Runs one of this extension's own steps, marking it running and then done.
+    // Runs one of this extension's own steps, marking it running and then done. The work may note more on the step.
     async function mark(record, id, work) {
         if (record.steps[id]?.state === "DONE") {
             return undefined;
@@ -573,15 +578,19 @@ export function unbox(getSession) {
         record.steps[id] = { state: "RUNNING", since: new Date().toISOString() };
         save(record);
         const result = await work();
-        record.steps[id] = { state: "DONE", since: record.steps[id].since };
+        record.steps[id] = { ...record.steps[id], state: "DONE" };
         save(record);
         return result;
     }
 
-    // Runs DX's installer with a token of DX's own, so the CLI is signed in. Answers that token.
+    // Sets up the Moderne CLI for the DX, signed in with a token of DX's own. A mod already on this machine is pointed
+    // at the DX, as DX's installer does once it has installed one. Where there is none, DX's installer runs. The step
+    // notes which, and whether the mod took the token. Answers the token.
     async function installCli(record, traded) {
-        const token = traded ?? await tradeToken(record);
         const mod = findMod();
+        record.steps.cli.how = mod ? "point" : "install";
+        save(record);
+        const token = traded ?? await tradeToken(record);
         if (mod) {
             const tenant = await tenantOf(mod);
             if (tenant && !isTenant(record, tenant)) {
@@ -598,12 +607,64 @@ export function unbox(getSession) {
                         `curl -fsSL ${record.url}/cli | bash later to use it.`, "The Moderne CLI stays as it was");
                 }
             }
+            record.steps.cli.signedIn = await pointMod(mod, record, token);
+        } else {
+            await runInstaller(record, token);
         }
-        await runInstaller(record, token);
-        // The installer signed the CLI in. The CGP token was only needed until now.
+        // The CGP token was only needed until now.
         delete record.cgpToken;
         save(record);
         return token;
+    }
+
+    // What DX's installer does once it has installed mod: the DX as its tenant, the token to sign in with on stdin,
+    // and the DX's store for the LSTs this machine publishes. As in the installer, none of these stops the launch.
+    // Each build names DX's store and token itself. Their output goes to the install log. Answers whether mod took
+    // the token. It keeps one the DX can't confirm, so only a failed login means it didn't.
+    async function pointMod(mod, record, token) {
+        const logFile = join(launchesDir(), `${record.name}-install.log`);
+        writeFileSync(logFile, "", { mode: 0o600 });
+        log(`pointing ${mod} at ${record.url}`);
+        await runLogged(mod, ["config", "moderne", "edit", record.url], logFile);
+        const login = await runLogged(mod, ["config", "moderne", "login", "-y", "--with-token"], logFile, `${token}\n`);
+        await runLogged(mod, ["config", "lsts", "artifacts", "maven", "add", `${record.api}/lst/publish`], logFile);
+        return login === 0;
+    }
+
+    // Runs mod with its output added to the log, under a line that names the command. `input`, if given, is all it
+    // reads on stdin, so a token never goes on its command line or in its environment. Answers its exit code, or null
+    // when it didn't start or didn't finish in time.
+    function runLogged(mod, args, logFile, input = null) {
+        appendFileSync(logFile, `$ mod ${args.join(" ")}\n`);
+        const out = openSync(logFile, "a");
+        let child;
+        try {
+            child = spawnMod(mod, args, { stdio: [input === null ? "ignore" : "pipe", out, out] });
+        } catch (e) {
+            appendFileSync(logFile, `${e.message}\n`);
+            return Promise.resolve(null);
+        } finally {
+            closeSync(out);
+        }
+        return new Promise((resolve) => {
+            const timer = setTimeout(() => {
+                kill(child);
+                resolve(null);
+            }, INSTALL_TIMEOUT_MS);
+            child.on("error", (e) => {
+                clearTimeout(timer);
+                appendFileSync(logFile, `${e.message}\n`);
+                resolve(null);
+            });
+            child.on("close", (code) => {
+                clearTimeout(timer);
+                resolve(code);
+            });
+            if (input !== null) {
+                child.stdin.on("error", () => {}); // mod may end before it reads
+                child.stdin.end(input);
+            }
+        });
     }
 
     // DX's installer, as the user would run it. Its log is beside the launch's file.
@@ -1102,6 +1163,19 @@ function building(record) {
 function stillBuilding(record) {
     return `A build of ${record.build.organization} for Moderne at ${record.url} is still running on this machine. ` +
         "Wait until it finishes. Then call moderne_unbox again.";
+}
+
+// What became of the Moderne CLI on this machine, for the agent. A step that doesn't say which way was an install,
+// as every one was before the extension used a mod already on the machine.
+function cliNow(record) {
+    const { how, signedIn } = record.steps.cli ?? {};
+    if (how !== "point") {
+        return `The Moderne CLI on this machine was installed from ${record.host} and is signed in to it.`;
+    }
+    return signedIn === false
+        ? `The Moderne CLI on this machine now uses ${record.host}. It did not take the token Moderne gave it, so the ` +
+          `user signs it in with mod login. Its log is ${join(launchesDir(), `${record.name}-install.log`)}.`
+        : `The Moderne CLI on this machine now uses ${record.host} and is signed in to it.`;
 }
 
 function hostOf(url) {

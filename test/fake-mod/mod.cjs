@@ -126,6 +126,31 @@ if (args[0] === "config" && args[1] === "get" && args[2] === "tenant.authorizati
     process.exit(0);
 }
 
+// `mod config moderne edit <url>`, `mod config moderne login -y --with-token` and
+// `mod config lsts artifacts maven add <url>`, as DX's installer runs them. Each logs its arguments. login also logs
+// what it read on stdin, and the names of the variables in its environment that hold that token. It answers after
+// FAKE_LOGIN_MS (default 0). FAKE_CONFIGURE_FAIL=1 fails each of them with exit 1, as mod does.
+const configures = args[0] === "config" && ((args[1] === "moderne" && ["edit", "login"].includes(args[2])) ||
+    (args[1] === "lsts" && args[2] === "artifacts" && args[3] === "maven" && args[4] === "add"));
+if (configures) {
+    let input = "";
+    process.stdin.on("data", (d) => (input += d));
+    process.stdin.on("end", () => setTimeout(() => {
+        const token = input.trim();
+        const inEnv = Object.keys(process.env).filter((name) => token && process.env[name].includes(token));
+        log(`configure ${JSON.stringify(args)}` + (args[2] === "login" ? ` stdin=${JSON.stringify(input)} inEnv=${JSON.stringify(inEnv)}` : ""));
+        if (process.env.FAKE_CONFIGURE_FAIL) {
+            process.stderr.write(args[2] === "login" ? "The token was not accepted.\n" : `fake mod: ${args[2]} ${args.at(-1)} failed\n`);
+            process.exit(1);
+        }
+        process.stdout.write(args[2] === "edit" ? `Configuring tenant ${args[3]}\n`
+            : args[2] === "login" ? "Logging in to tenant\n" : `LSTs go to ${args.at(-1)}\n`);
+        process.exit(0);
+    }, args[2] === "login" ? Number(process.env.FAKE_LOGIN_MS || 0) : 0));
+    process.stdin.resume();
+    return;
+}
+
 log(`start ${JSON.stringify(args)} ppid=${process.ppid}`);
 if (args[0] !== "agent" || args[1] !== "attach" || !args.includes("--json") || !args.includes("--inbox")) {
     process.stderr.write("fake mod: only `agent attach <changeset> --inbox <dir> --json`\n");

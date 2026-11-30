@@ -21,7 +21,7 @@
 // parses in a working set, while it parses it.
 //
 // The moderne_unbox tool and the moderne-unbox canvas are in unbox.mjs. They find the Moderne DX of a
-// Code Genome Project token, install the Moderne CLI from it and start the build of a GitHub
+// Code Genome Project token, set up the Moderne CLI for it and start the build of a GitHub
 // organization on this machine.
 //
 // stdout is Copilot's JSON-RPC channel, so this never prints. Logs go to stderr, which Copilot

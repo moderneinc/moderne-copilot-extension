@@ -1217,9 +1217,10 @@ async function fakeCgp(dxUrl, { answer, starting = 0 } = {}) {
 }
 
 // A stand-in Moderne DX: /cli/config, /cli/token, which trades CGP_TOKEN for DX_TOKEN after `tokenDelayMs`, and
-// /cli, an installer that writes the token it was run with to `installed`. Its store answers repos.csv with
-// `repos`, to DX_TOKEN or CLI_TOKEN, and 404 while `repos` is null, as before a first publish.
-async function fakeDx(installed, { repos = null, tokenDelayMs = 0 } = {}) {
+// /cli, an installer that takes `installSeconds`. It writes the token it was run with to `installed`, and puts the
+// stand-in mod in the CLI's home, as DX's installer puts mod there. Its store answers repos.csv with `repos`, to
+// DX_TOKEN or CLI_TOKEN, and 404 while `repos` is null, as before a first publish.
+async function fakeDx(installed, { repos = null, tokenDelayMs = 0, installSeconds = 0 } = {}) {
     const calls = [];
     const server = createServer((req, res) => {
         calls.push({ t: Date.now(), method: req.method, url: req.url, auth: req.headers.authorization ?? null });
@@ -1239,7 +1240,9 @@ async function fakeDx(installed, { repos = null, tokenDelayMs = 0 } = {}) {
         }
         if (req.method === "GET" && req.url === "/cli") {
             res.writeHead(200, { "Content-Type": "text/x-shellscript" });
-            return res.end(`#!/bin/sh\necho "Installing Moderne CLI..."\nprintf '%s' "$MOD_TENANT_AUTHORIZATION" > '${installed}'\n`);
+            return res.end(`#!/bin/sh\necho "Installing Moderne CLI..."\n${installSeconds ? `sleep ${installSeconds}\n` : ""}` +
+                `printf '%s' "$MOD_TENANT_AUTHORIZATION" > '${installed}'\n` +
+                `mkdir -p "$MODERNE_CLI_HOME/bin" && ln -sf '${join(FAKE_MOD_DIR, "mod")}' "$MODERNE_CLI_HOME/bin/mod"\n`);
         }
         if (req.method === "GET" && req.url === REPOS_CSV) {
             if (![`Bearer ${DX_TOKEN}`, `Bearer ${CLI_TOKEN}`].includes(req.headers.authorization)) {
@@ -1276,6 +1279,12 @@ const rpcOpens = (dir, canvasId) => records(dir).filter((r) => r.kind === "canva
 const launchFile = (dir) => join(dir, "cli-home", "dx", "acme.json");
 const fakePublishes = (dir) => [...fakeLog(dir).matchAll(/publish (\[.*?\]) store=("[^"]*"|null) auth=("[^"]*"|null)$/gm)]
     .map((m) => ({ args: JSON.parse(m[1]), store: JSON.parse(m[2]), auth: JSON.parse(m[3]) }));
+// The commands that pointed the stand-in mod at a DX, in order: their arguments, and for login what it read on stdin
+// and which variables in its environment held that token.
+const fakeConfigures = (dir) => [...fakeLog(dir).matchAll(/configure (\[.*?\])(?: stdin=("(?:[^"\\]|\\.)*") inEnv=(\[.*?\]))?$/gm)]
+    .map((m) => ({ args: JSON.parse(m[1]), ...(m[2] ? { stdin: JSON.parse(m[2]), inEnv: JSON.parse(m[3]) } : {}) }));
+const installLog = (dir) => (existsSync(join(dir, "cli-home", "dx", "acme-install.log"))
+    ? readFileSync(join(dir, "cli-home", "dx", "acme-install.log"), "utf8") : "");
 const elicitations = (dir) => records(dir).filter((r) => r.kind === "elicitation");
 // The fields a dialog asked for, by id, beside its choice when it offered one.
 const askedFor = (elicitation) => Object.keys(elicitation?.params?.requestedSchema?.properties ?? {});
@@ -1331,8 +1340,16 @@ scenarios.unbox = async function () {
     check("unbox: the canvas opens once the user gave the token", rpcOpens(dir, "moderne-unbox").length >= 1,
         records(dir).map((r) => r.kind));
     await until(() => fakePublishes(dir).length === 1, 20_000);
-    check("unbox: the installer is DX's own, run with DX's token, traded once", existsSync(installed) &&
-        readFileSync(installed, "utf8") === DX_TOKEN && dx.calls.filter((c) => c.url === "/cli/token").length === 1, dx.calls);
+    check("unbox: the mod on this machine is pointed at DX as DX's installer does, with DX's token on stdin alone",
+        sameJson(fakeConfigures(dir), [
+            { args: ["config", "moderne", "edit", dx.url] },
+            { args: ["config", "moderne", "login", "-y", "--with-token"], stdin: `${DX_TOKEN}\n`, inEnv: [] },
+            { args: ["config", "lsts", "artifacts", "maven", "add", `${dx.url}/lst/publish`] },
+        ]), fakeConfigures(dir));
+    check("unbox: no request reaches DX's installer, and DX trades the token once", !existsSync(installed) &&
+        !dx.calls.some((c) => c.url === "/cli") && dx.calls.filter((c) => c.url === "/cli/token").length === 1, dx.calls);
+    check("unbox: the install log has each command mod ran, and no token", installLog(dir).includes(
+        "$ mod config moderne login -y --with-token") && ![CGP_TOKEN, DX_TOKEN].some((t) => installLog(dir).includes(t)), installLog(dir));
     const [publish] = fakePublishes(dir);
     const workingSet = join(dir, "home", "moderne", "acme");
     check("unbox: the build publishes the organization to DX's store", sameJson(publish?.args,
@@ -1359,6 +1376,8 @@ scenarios.unbox = async function () {
         told.some((p) => p.includes("Published 3 LSTs")), told);
     check("unbox: the agent hears that the user signs in with the account Moderne gave them", told.some((p) =>
         p.includes("Moderne is up") && p.includes("account Moderne gave them")), told);
+    check("unbox: the agent hears that the Moderne CLI on this machine now uses DX", told.some((p) =>
+        p.includes(`The Moderne CLI on this machine now uses ${host} and is signed in to it.`)), told);
     check("unbox: nothing the agent reads mentions a password", !/password/i.test(JSON.stringify([told, tools(dir)])), told);
     check("unbox: no message to the agent, tool result or log line holds a token", !leaks(dir, run), told);
     const page = rpcOpens(dir, "moderne-unbox")[0].result.url;
@@ -1410,9 +1429,9 @@ scenarios.unboxInCanvas = async function () {
     check("unbox in the canvas: the page's organization is taken", (await post(page + "answer",
         { id: "organization", values: { organization: "spring-petclinic" }, choice: "build" }, { origin })).status === 204);
     await until(() => fakePublishes(dir).length === 1, 20_000);
-    check("unbox in the canvas: the rest goes on as with dialogs", existsSync(installed) &&
-        readFileSync(installed, "utf8") === DX_TOKEN && fakePublishes(dir)[0]?.args?.[3] === "github://github.com/spring-petclinic",
-        fakePublishes(dir));
+    check("unbox in the canvas: the rest goes on as with dialogs", fakeConfigures(dir)[1]?.stdin === `${DX_TOKEN}\n` &&
+        !existsSync(installed) && fakePublishes(dir)[0]?.args?.[3] === "github://github.com/spring-petclinic",
+        { configures: fakeConfigures(dir), publishes: fakePublishes(dir) });
     check("unbox in the canvas: the agent hears what the store had and what builds", sends(dir).some((s) =>
         s.options.prompt.includes(`Moderne at ${dx.url} is already running. It has no LSTs yet.`) &&
         s.options.prompt.includes("the build of spring-petclinic starts")), sends(dir).map((s) => s.options.prompt));
@@ -1451,8 +1470,9 @@ scenarios.unboxTenantInCanvas = async function () {
     check("unbox, CLI question: the page's answer is taken",
         (await post(page + "answer", { id: "tenant", choice: "yes" }, { origin: new URL(page).origin })).status === 204);
     await until(() => fakePublishes(dir).length === 1, 20_000);
-    check("unbox, CLI question: after yes, DX's installer runs and the build starts",
-        existsSync(installed) && readFileSync(installed, "utf8") === DX_TOKEN && fakePublishes(dir).length === 1);
+    check("unbox, CLI question: after yes, the mod is pointed at DX and the build starts",
+        fakeConfigures(dir).length === 3 && fakeConfigures(dir)[0].args[3] === dx.url && !existsSync(installed) &&
+        fakePublishes(dir).length === 1, { configures: fakeConfigures(dir), publishes: fakePublishes(dir) });
     await until(() => sends(dir).some((s) => s.options.prompt.includes("finished")), 10_000);
     run.child.kill("SIGTERM");
     await run.exited;
@@ -1541,7 +1561,8 @@ scenarios.unboxDismissed = async function () {
     await run.exited;
 };
 
-// The user chooses not to build an organization now: nothing builds, and the CLI is still installed from the Moderne.
+// The user chooses not to build an organization now: nothing builds, and the mod on this machine is still pointed at
+// the Moderne.
 scenarios.unboxNotNow = async function () {
     const dir = prepare("unbox-not-now");
     const installed = join(dir, "installed.txt");
@@ -1571,8 +1592,9 @@ scenarios.unboxNotNow = async function () {
     await sleep(500);
     check("unbox, not now: nothing builds", fakePublishes(dir).length === 0 && rpcOpens(dir, "moderne-code-graph").length === 0,
         fakeLog(dir));
-    check("unbox, not now: the CLI is still installed from the Moderne, with DX's token",
-        existsSync(installed) && readFileSync(installed, "utf8") === DX_TOKEN);
+    check("unbox, not now: the mod on this machine is still pointed at the Moderne, with DX's token",
+        fakeConfigures(dir).length === 3 && fakeConfigures(dir)[1].stdin === `${DX_TOKEN}\n` && !existsSync(installed),
+        fakeConfigures(dir));
     check("unbox, not now: the agent hears that Moderne is up, and how to add an organization later", sends(dir).some((s) =>
         s.options.prompt.includes("no build started") && s.options.prompt.includes("call moderne_unbox again")),
         sends(dir).map((s) => s.options.prompt));
@@ -1599,6 +1621,7 @@ scenarios.unboxStarting = async function () {
     const run = startExt(dir, {
         MODERNE_DX_CGP_URL: cgp.url,
         MODERNE_UNBOX_READ_MS: "600",
+        FAKE_LOGIN_MS: "1500", // so the canvas shows the CLI's step long enough to be read
         ELICIT: JSON.stringify([
             { action: "accept", content: { token: CGP_TOKEN } },
             { action: "accept", content: { organization: "spring-petclinic", choice: "build" } },
@@ -1631,9 +1654,11 @@ scenarios.unboxStarting = async function () {
     check("unbox, starting: the tool says Moderne is still starting, and what builds once it is up",
         typeof tools(dir)[0]?.result === "string" && tools(dir)[0].result.includes(`Moderne at ${dx.url} is still starting.`) &&
         tools(dir)[0].result.includes("the build of spring-petclinic starts"), tools(dir)[0]);
-    check("unbox, starting: once it is READY, the CLI is installed and the organization builds", existsSync(installed) &&
-        readFileSync(installed, "utf8") === DX_TOKEN && fakePublishes(dir)[0]?.args?.[3] === "github://github.com/spring-petclinic",
-        fakePublishes(dir));
+    check("unbox, starting: then the canvas says the mod on this machine is pointed at it",
+        seen.some((s) => s.phase === "starting" && s.headline === `Pointing the Moderne CLI at ${host}`), seen);
+    check("unbox, starting: once it is READY, the mod is pointed at it and the organization builds",
+        fakeConfigures(dir)[1]?.stdin === `${DX_TOKEN}\n` && !existsSync(installed) &&
+        fakePublishes(dir)[0]?.args?.[3] === "github://github.com/spring-petclinic", { configures: fakeConfigures(dir), publishes: fakePublishes(dir) });
     await until(() => sends(dir).some((s) => s.options.prompt.includes("finished")), 10_000);
     run.child.kill("SIGTERM");
     await run.exited;
@@ -1693,7 +1718,88 @@ scenarios.unboxTenantKept = async function () {
     }
     check("unbox, CLI kept: the canvas says the CLI stays as it was, not that Moderne did not start",
         status?.headline === "The Moderne CLI stays as it was" && status.message.includes("stays signed in to https://app.moderne.io"), status);
-    check("unbox, CLI kept: nothing is installed or built", !existsSync(installed) && fakePublishes(dir).length === 0, fakeLog(dir));
+    check("unbox, CLI kept: the mod is left as it was, and nothing is installed or built", fakeConfigures(dir).length === 0 &&
+        !existsSync(installed) && fakePublishes(dir).length === 0, fakeLog(dir));
+    run.child.kill("SIGTERM");
+    await run.exited;
+    dx.server.close();
+    cgp.server.close();
+};
+
+// With no mod on this machine, DX's installer runs, with DX's token. It puts mod in the CLI's home, and that mod builds.
+scenarios.unboxInstalls = async function () {
+    const dir = prepare("unbox-installs");
+    const installed = join(dir, "installed.txt");
+    const dx = await fakeDx(installed, { repos: STORED, installSeconds: 1 });
+    const cgp = await fakeCgp(dx.url);
+    const host = new URL(dx.url).host;
+    const run = startExt(dir, {
+        PATH: pathOf(),
+        MODERNE_DX_CGP_URL: cgp.url,
+        MODERNE_UNBOX_READ_MS: "100",
+        ELICIT: JSON.stringify([
+            { action: "accept", content: { token: CGP_TOKEN } },
+            { action: "accept", content: { organization: "spring-petclinic", choice: "add" } },
+        ]),
+        CALL_TOOL_NAME: "moderne_unbox",
+        CALL_TOOL: JSON.stringify([{}]),
+    });
+    await until(() => rpcOpens(dir, "moderne-unbox").length >= 1, 15_000);
+    const page = rpcOpens(dir, "moderne-unbox")[0].result.url;
+    const seen = [];
+    for (const end = Date.now() + 20_000; Date.now() < end && fakePublishes(dir).length === 0; await sleep(50)) {
+        const status = await statusAt(page);
+        if (status && status.headline !== seen.at(-1)) {
+            seen.push(status.headline);
+        }
+    }
+    check("unbox, no mod: the canvas says the Moderne CLI is installed from DX", seen.includes(`Installing the Moderne CLI from ${host}`), seen);
+    check("unbox, no mod: DX's installer runs once, with DX's token", existsSync(installed) &&
+        readFileSync(installed, "utf8") === DX_TOKEN && dx.calls.filter((c) => c.url === "/cli").length === 1, dx.calls);
+    check("unbox, no mod: no mod is pointed at DX apart from the installer", fakeConfigures(dir).length === 0, fakeConfigures(dir));
+    check("unbox, no mod: the mod it installed builds the organization", sameJson(fakePublishes(dir)[0]?.args?.slice(2),
+        ["--sync-csv", "github://github.com/spring-petclinic", "--code-graph"]), fakePublishes(dir));
+    await until(() => sends(dir).some((s) => s.options.prompt.includes("finished")), 10_000);
+    check("unbox, no mod: the agent hears that the Moderne CLI was installed from DX", sends(dir).some((s) =>
+        s.options.prompt.includes(`The Moderne CLI on this machine was installed from ${host} and is signed in to it.`)),
+        sends(dir).map((s) => s.options.prompt));
+    run.child.kill("SIGTERM");
+    await run.exited;
+    dx.server.close();
+    cgp.server.close();
+};
+
+// mod fails each of the three as it can. As with DX's installer, the launch goes on: the build names DX's store and
+// token itself. The agent hears that the CLI didn't take the token, and where the log is.
+scenarios.unboxPointFails = async function () {
+    const dir = prepare("unbox-point-fails");
+    const dx = await fakeDx(join(dir, "installed.txt"));
+    const cgp = await fakeCgp(dx.url);
+    const host = new URL(dx.url).host;
+    const run = startExt(dir, {
+        MODERNE_DX_CGP_URL: cgp.url,
+        MODERNE_UNBOX_READ_MS: "100",
+        FAKE_CONFIGURE_FAIL: "1",
+        ELICIT: JSON.stringify([
+            { action: "accept", content: { token: CGP_TOKEN } },
+            { action: "accept", content: { organization: "spring-petclinic", choice: "build" } },
+        ]),
+        CALL_TOOL_NAME: "moderne_unbox",
+        CALL_TOOL: JSON.stringify([{}]),
+    });
+    await until(() => fakePublishes(dir).length === 1, 20_000);
+    check("unbox, mod refuses: each of the three still runs", sameJson(fakeConfigures(dir).map((c) => c.args.slice(0, 3)),
+        [["config", "moderne", "edit"], ["config", "moderne", "login"], ["config", "lsts", "artifacts"]]), fakeConfigures(dir));
+    check("unbox, mod refuses: the build still publishes to DX's store with DX's token", fakePublishes(dir)[0]?.store ===
+        `${dx.url}/lst/publish` && fakePublishes(dir)[0]?.auth === `Bearer ${DX_TOKEN}`, fakePublishes(dir));
+    const logFile = join(dir, "cli-home", "dx", "acme-install.log");
+    await until(() => sends(dir).some((s) => s.options.prompt.includes("finished")), 10_000);
+    check("unbox, mod refuses: the agent hears that the CLI didn't take the token, and where its log is", sends(dir).some((s) =>
+        s.options.prompt.includes(`now uses ${host}. It did not take the token Moderne gave it`) && s.options.prompt.includes(logFile)),
+        sends(dir).map((s) => s.options.prompt));
+    check("unbox, mod refuses: the install log has what mod said, and no token", installLog(dir).includes("The token was not accepted.") &&
+        ![CGP_TOKEN, DX_TOKEN].some((t) => installLog(dir).includes(t)), installLog(dir));
+    check("unbox, mod refuses: no message to the agent, tool result or log line holds a token", !leaks(dir, run));
     run.child.kill("SIGTERM");
     await run.exited;
     dx.server.close();
@@ -1879,12 +1985,7 @@ const POSIX_ONLY = {
     attachProcessExit: "it checks that mod gets SIGTERM, and on Windows the extension ends mod with taskkill",
     findMod: "it makes symlinks to a mod with no .cmd",
     canvasLifetime: "it stops the extension with SIGTERM",
-    unbox: "DX's installer is a shell script there, and Windows runs DX's PowerShell one",
-    unboxInCanvas: "DX's installer is a shell script there, and Windows runs DX's PowerShell one",
-    unboxTenantInCanvas: "DX's installer is a shell script there, and Windows runs DX's PowerShell one",
-    unboxNotNow: "DX's installer is a shell script there, and Windows runs DX's PowerShell one",
-    unboxStarting: "DX's installer is a shell script there, and Windows runs DX's PowerShell one",
-    unboxSlow: "DX's installer is a shell script there, and Windows runs DX's PowerShell one",
+    unboxInstalls: "DX's installer is a shell script there, and Windows runs DX's PowerShell one",
 };
 
 setUp();
