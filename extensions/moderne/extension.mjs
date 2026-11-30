@@ -22,18 +22,18 @@
 //
 // stdout is Copilot's JSON-RPC channel, so this never prints. Logs go to stderr, which Copilot
 // keeps in its logs directory.
-import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import {
-    accessSync, closeSync, constants, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync,
-    renameSync, rmSync, statSync, watch, writeFileSync,
+    closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, watch,
+    writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
-import { homedir, tmpdir } from "node:os";
-import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
 import { codeGraphCanvas } from "./code-graph.mjs";
+import { cliHome, findMod, kill, log, spawnMod, wentWrong } from "./host.mjs";
 
 const RESCAN_MS = 5_000; // watch events can be missed
 const ATTACH_TIMEOUT_MS = 120_000; // the first run of mod can download its distribution
@@ -244,11 +244,6 @@ const failedCloses = new Map(); // session address -> closes that failed in a ro
 let sweeping = false;
 let stopping = false;
 
-function log(message) {
-    process.stderr.write(`[moderne] ${new Date().toISOString()} ${message}\n`);
-}
-process.stderr.on("error", () => {});
-
 const session = await joinSession({
     tools: [{
         name: "moderne_attach",
@@ -341,11 +336,6 @@ function changesetIdOf(changeset) {
 
 function isSessionId(id) {
     return typeof id === "string" && /^\w[\w-]*$/.test(id);
-}
-
-// Where mod keeps its own files, which outlive Copilot's processes.
-function cliHome() {
-    return process.env.MODERNE_CLI_HOME || join(homedir(), ".moderne", "cli");
 }
 
 // The records of the Moderne sessions each Copilot session on this machine attached to, one file each.
@@ -810,18 +800,6 @@ function stop(child) {
     });
 }
 
-function kill(child) {
-    if (child.exitCode !== null || child.signalCode !== null) {
-        return;
-    }
-    if (process.platform === "win32") {
-        // cmd.exe runs mod.cmd, which runs Java, so end the whole tree.
-        spawnSync("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore", windowsHide: true });
-    } else {
-        child.kill("SIGTERM");
-    }
-}
-
 // The canvas shows one changeset, named by its input. Panels showing the same changeset share its
 // server, so opening it again, from any panel, answers with the same URL.
 async function openCanvas({ instanceId, input }) {
@@ -998,47 +976,4 @@ function graphql(query, variables) {
                 errors || (code === 0 ? null : wentWrong(err) || `mod graphql exited with ${code}.`));
         });
     });
-}
-
-// What mod said went wrong, without the wrapper's own lines and download progress.
-function wentWrong(stderr) {
-    const lines = stderr.split(/\r?\n|\r/)
-        .filter((line) => line.trim() && !line.startsWith("[modw]") && !/^[\s#=O-]+(\d+(\.\d+)?%)?\s*$/.test(line));
-    const at = lines.findIndex((line) => line.includes("What went wrong"));
-    return (at >= 0 ? lines.slice(at + 1) : lines).filter((line) => !/^MOD FAILED/.test(line)).join("\n").slice(0, 1000);
-}
-
-// mod.cmd needs cmd.exe on Windows, so there the command is one line, its arguments quoted when
-// they need it. Callers pass only checked ids and the paths this extension made.
-function spawnMod(mod, args, options = {}) {
-    if (process.platform === "win32") {
-        const line = [mod, ...args].map((arg) => (/^[\w@+=:,./\\-]+$/.test(arg) ? arg : `"${arg}"`)).join(" ");
-        return spawn(line, { ...options, shell: true, windowsHide: true });
-    }
-    return spawn(mod, args, options);
-}
-
-// GUI apps on macOS start with a minimal PATH, so after the PATH this looks where the installers put mod.
-function findMod() {
-    const windows = process.platform === "win32";
-    const home = homedir();
-    const dirs = [
-        ...(process.env.PATH ?? "").split(delimiter),
-        join(cliHome(), "bin"),
-        ...(windows
-            ? [join(process.env.ChocolateyInstall || "C:\\ProgramData\\chocolatey", "lib", "mod", "tools")]
-            : [join(home, ".local", "bin"), join(home, "bin"), "/opt/homebrew/bin", "/usr/local/bin"]),
-    ];
-    for (const dir of dirs.filter((d) => isAbsolute(d))) {
-        const file = join(dir, windows ? "mod.cmd" : "mod");
-        try {
-            if (statSync(file).isFile()) {
-                accessSync(file, constants.X_OK);
-                return file;
-            }
-        } catch {
-            // not here
-        }
-    }
-    return null;
 }

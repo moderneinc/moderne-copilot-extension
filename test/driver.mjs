@@ -55,13 +55,10 @@ function prepare(name, transform) {
     const dir = join(RUNS, name);
     rmSync(dir, { recursive: true, force: true });
     mkdirSync(join(dir, "tmp"), { recursive: true });
+    // The plugin's folder as it ships, then the entry point, which a scenario may change.
+    cpSync(SRC, EXT_DIR, { recursive: true });
     const source = readFileSync(join(SRC, "extension.mjs"), "utf8");
     writeFileSync(EXT, transform ? transform(source) : source);
-    writeFileSync(join(EXT_DIR, "canvas.html"), readFileSync(join(SRC, "canvas.html")));
-    for (const file of ["code-graph.mjs", "code-graph.html"]) {
-        writeFileSync(join(EXT_DIR, file), readFileSync(join(SRC, file)));
-    }
-    cpSync(join(SRC, "vendor"), join(EXT_DIR, "vendor"), { recursive: true });
     return dir;
 }
 
