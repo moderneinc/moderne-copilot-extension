@@ -1,0 +1,49 @@
+---
+name: moderne-fresh-lsts
+description: Keep a Moderne's LSTs fresh as commits land, so mod copilot chat sessions and searches see today's code. Either a long-lived session republishes each GitHub organization on a schedule with /every, or a GitHub Actions workflow builds a repository's LST on every push to its default branch. Use when the user asks how to keep Moderne up to date, or after a first build.
+---
+
+# Keep the LSTs fresh
+
+Moderne works from LSTs, which are built from the code as it was at a commit. When commits land, the LSTs fall behind until something builds them again. There are two ways, and a team can use both.
+
+Ask the user which fits, one question at a time. Recommend the schedule first, since it needs nothing in the repositories.
+
+## On a schedule, from a session
+
+A long-lived `mod copilot chat` session republishes each organization every 12 hours. `mod publish` skips a repository whose default branch hasn't moved since its last LST, so a pass costs little when little changed.
+
+Each GitHub organization is its own listing. `mod publish <folder> --sync-csv github://github.com/<org>` refreshes that organization's repositories and leaves the others in Moderne as they are. So a refresh names each organization the Moderne holds. Either run the command once for each organization, or give one `/every` goal that lists them all. Never run `--sync-csv` without a listing to mean all of them. In a folder that built before, it rebuilds only the organization that folder built last.
+
+1. The session runs on a machine that stays up. The `moderne-sessions` skill sets one up. On this machine it works only while the machine is awake. Moderne takes LSTs only from admins, so that machine's Moderne CLI signs in with an admin's token.
+2. Start the session with this as its goal, filling in the folder and the organizations. `moderne_unbox` named them when it said what the Moderne has.
+
+   ```
+   Keep the LSTs of these GitHub organizations fresh: <org>, <org>.
+   For each one, run mod publish <folder> --sync-csv github://github.com/<org>.
+   Then say which repositories failed to build, and why, in a sentence each.
+   ```
+
+3. In the session, run `/every 12h` with the same goal, so it repeats.
+
+The folder is the one the builds used, `~/moderne/<name>`, or any folder on the session's machine. One folder serves every organization, since a publish clones and deletes one repository at a time. A repository an organization's listing no longer has drops out of Moderne on its next pass. When the user adds an organization to Moderne, add it to the goal too.
+
+## On every push, from GitHub Actions
+
+A workflow in a repository builds its LST on every push to its default branch and publishes it to Moderne. `mod publish` merges that repository's row into Moderne's list without touching the others. Use it for the repositories that change most, or for all of them through an organization ruleset that requires the workflow.
+
+1. Copy `moderne-lst.yml` beside this skill to `.github/workflows/moderne-lst.yml` in the repository.
+2. Replace `MODERNE_URL` with the user's Moderne, such as `https://acme.moderne.io`.
+3. Set up the build tools the repository needs, where the workflow says so. The build runs the repository's own build tool.
+4. Add a repository or organization secret `MODERNE_TOKEN`: a Moderne token of an admin. Moderne takes LSTs only from admins. An admin makes the token on Moderne's web page, under their profile.
+
+The workflow installs the Moderne CLI from the user's Moderne, signed in with that token. That also sets Moderne as the place LSTs publish to.
+
+## Which to pick
+
+| | Schedule | Every push |
+|---|---|---|
+| Fresh within | 12 hours, or the interval chosen | minutes |
+| Runs on | one machine for every organization | GitHub's runners, per repository |
+| Changes repositories | no | a workflow file in each |
+| New repositories | picked up on the next pass | need the workflow added |

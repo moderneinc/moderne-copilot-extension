@@ -20,6 +20,10 @@
 // The moderne-code-graph canvas is in code-graph.mjs. It draws what `mod build --code-graph`
 // parses in a working set, while it parses it.
 //
+// The moderne_unbox tool and the moderne-unbox canvas are in unbox.mjs. They find the Moderne DX of a
+// Code Genome Project token, install the Moderne CLI from it and start the build of a GitHub
+// organization on this machine.
+//
 // stdout is Copilot's JSON-RPC channel, so this never prints. Logs go to stderr, which Copilot
 // keeps in its logs directory.
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -34,6 +38,7 @@ import { createInterface } from "node:readline";
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
 import { codeGraphCanvas } from "./code-graph.mjs";
 import { cliHome, findMod, kill, log, spawnMod, wentWrong } from "./host.mjs";
+import { launchOf, unbox } from "./unbox.mjs";
 
 const RESCAN_MS = 5_000; // watch events can be missed
 const ATTACH_TIMEOUT_MS = 120_000; // the first run of mod can download its distribution
@@ -244,6 +249,9 @@ const failedCloses = new Map(); // session address -> closes that failed in a ro
 let sweeping = false;
 let stopping = false;
 
+// The session exists only once it has joined, so the unbox tool and canvas read it through this.
+const unboxer = unbox(() => session);
+
 const session = await joinSession({
     tools: [{
         name: "moderne_attach",
@@ -256,7 +264,7 @@ const session = await joinSession({
             required: ["changeset"],
         },
         handler: (args) => attach(args?.changeset),
-    }],
+    }, unboxer.tool],
     canvases: [createCanvas({
         id: "moderne-changeset",
         displayName: "Moderne changeset",
@@ -274,7 +282,7 @@ const session = await joinSession({
             panels.delete(instanceId);
             release(id);
         },
-    }), codeGraphCanvas(log)],
+    }), codeGraphCanvas(log, { getSession: () => session, launchOf }), unboxer.canvas],
 });
 
 session.on("user.message", (event) => {
@@ -305,6 +313,9 @@ for (const { changeset, session: id } of recorded()) {
 // The Moderne sessions of Copilot sessions deleted on this machine are closed now, and every hour.
 const sweeper = setInterval(sweepNow, SWEEP_MS);
 sweepNow();
+
+// A Moderne this Copilot session was unboxing when its last process stopped goes on coming up.
+unboxer.resume();
 
 // Copilot stops an extension with SIGTERM or by closing its stdin. If the process exits some
 // other way, such as the bootstrap's exit when Copilot is gone, the exit handler kills what is left.

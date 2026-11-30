@@ -92,6 +92,40 @@ if (args[0] === "agent" && args[1] === "close") {
     return;
 }
 
+// `mod publish <dir> --sync-csv <listing> --code-graph`: logs its arguments and the LST store it was given in
+// MOD_LSTS_ARTIFACTS_MAVEN_0_*, then prints the summary mod prints, after FAKE_PUBLISH_MS (default 300).
+// FAKE_PUBLISH_FAIL=1 exits 1 with no summary.
+if (args[0] === "publish") {
+    log(`publish ${JSON.stringify(args)} store=${JSON.stringify(process.env.MOD_LSTS_ARTIFACTS_MAVEN_0_URL ?? null)} ` +
+        `auth=${JSON.stringify(process.env.MOD_LSTS_ARTIFACTS_MAVEN_0_AUTHORIZATION ?? null)}`);
+    setTimeout(() => {
+        if (process.env.FAKE_PUBLISH_FAIL) {
+            process.stderr.write("fake publish failed\n");
+            process.exit(1);
+        }
+        process.stdout.write("Listing the repositories of github.com/fake\nPublished 3 LSTs; skipped 0 unchanged; 0 failed; 3 repositories.\n");
+        log("publish end");
+        process.exit(0);
+    }, Number(process.env.FAKE_PUBLISH_MS || 300));
+    return;
+}
+
+// `mod config moderne show` names FAKE_TENANT, if set. `mod config get tenant.authorization --reveal` prints
+// FAKE_TENANT_TOKEN, if set.
+if (args[0] === "config" && args[1] === "moderne" && args[2] === "show") {
+    log("config moderne show");
+    process.stdout.write(process.env.FAKE_TENANT ? `Moderne CLI is directed to ${process.env.FAKE_TENANT}\n` : "No tenant is configured.\n");
+    process.exit(0);
+}
+if (args[0] === "config" && args[1] === "get" && args[2] === "tenant.authorization") {
+    log("config get tenant.authorization");
+    if (!process.env.FAKE_TENANT_TOKEN) {
+        process.exit(1);
+    }
+    process.stdout.write(`Bearer ${process.env.FAKE_TENANT_TOKEN}\n`);
+    process.exit(0);
+}
+
 log(`start ${JSON.stringify(args)} ppid=${process.ppid}`);
 if (args[0] !== "agent" || args[1] !== "attach" || !args.includes("--json") || !args.includes("--inbox")) {
     process.stderr.write("fake mod: only `agent attach <changeset> --inbox <dir> --json`\n");

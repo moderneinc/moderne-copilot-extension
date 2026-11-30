@@ -63,6 +63,21 @@ export function kill(child) {
     }
 }
 
+// A web page in the user's browser: the program in BROWSER when it is set, as other tools do, else the system's own.
+export function openInBrowser(url) {
+    const [command, args] = process.env.BROWSER ? [process.env.BROWSER, [url]]
+        : process.platform === "darwin" ? ["open", [url]]
+            : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]]
+                : ["xdg-open", [url]];
+    try {
+        const child = spawn(command, args, { stdio: "ignore", detached: true, windowsHide: true });
+        child.on("error", (e) => log(`could not open ${url}: ${e.message}`));
+        child.unref();
+    } catch (e) {
+        log(`could not open ${url}: ${e.message}`);
+    }
+}
+
 // What mod said went wrong, without the wrapper's own lines and download progress.
 export function wentWrong(stderr) {
     const lines = stderr.split(/\r?\n|\r/)

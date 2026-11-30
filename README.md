@@ -1,13 +1,44 @@
 # Moderne extension for GitHub Copilot
 
-This extension connects a GitHub Copilot session to a Moderne changeset.
+This extension unboxes a Moderne for a GitHub organization, and connects a GitHub Copilot session to a Moderne changeset.
 
+- **`unbox-moderne` skill and `moderne_unbox` tool.** Ask Copilot to unbox Moderne, or to add another organization to it. See [Unbox a Moderne](#unbox-a-moderne).
+- **`moderne-unbox` canvas.** The Moderne M assembles as a Moderne comes up, with what is happening now below it.
+- **`moderne-sessions` and `moderne-fresh-lsts` skills.** Long-lived `mod copilot chat` sessions on the team's own machines, with a container image and a guide for teammates. Keeping the LSTs fresh, on a schedule with `/every` or on every push with GitHub Actions.
 - **Messages.** Agents working on a changeset message each other with `mod agent send`. The extension hands the session each message sent to it, as a user message.
 - **`moderne_attach` tool.** Attaches the session to a changeset by running `mod agent attach`, and returns the session's address. Other agents send messages to that address. The answer also says how to read the changeset and its message boards with `mod graphql`.
 - **`moderne-changeset` canvas.** Shows a changeset and the changesets under it, with a column for each agent marking the changesets it works on, who is watching from Copilot, and the data tables and commit jobs, read with `mod graphql`.
 - **`moderne-code-graph` canvas.** Draws the code that `mod build --code-graph` parses in a working set, in 3D, while it parses it. It shows the working set's latest build, and the next one once it starts. It takes the working set's folder as an absolute path, and reads the build's `code-graph.db` itself, with no `mod` process. The drawing is [@moderneinc/code-graph](https://github.com/moderneinc/moderne-code-graph). The two files the canvas needs from it are in `extensions/moderne/vendor/`, and `node scripts/vendor-code-graph.mjs <package folder>` replaces them with a newer build.
 
-It needs the [Moderne CLI](https://docs.moderne.io/user-documentation/moderne-cli/getting-started/cli-intro/), installed and logged in.
+The changeset features need the [Moderne CLI](https://docs.moderne.io/user-documentation/moderne-cli/getting-started/cli-intro/), installed and logged in. Unboxing installs it.
+
+## Unbox a Moderne
+
+Ask Copilot to unbox Moderne, or set it up, for a GitHub organization. Moderne starts each customer's Moderne DX ahead of time, with the customer's Code Genome Project token. The `unbox-moderne` skill has Copilot call `moderne_unbox`, which:
+
+1. Asks for the user's Code Genome Project token, which Moderne gives them. It asks in the host's dialog, or in the `moderne-unbox` canvas where the host has none. The token never reaches the agent.
+2. Asks the Code Genome Project for the Moderne DX of that token, at `GET /dx/instance`. CGP answers with the customer's DX, such as `acme.moderne.io`. If Moderne hasn't started one for the customer yet, CGP's answer says so. The tool passes that on as it is worded. While a DX is still starting, CGP reports its steps there. The canvas draws them.
+3. Once CGP has set up the DX's name, trades the CGP token for a token of DX's own and reads the store's `repos.csv`. If the store has LSTs, the tool says which organizations they come from, such as `github.com/github`. Then it asks whether to add another. Otherwise it asks which organization to build. With dialogs, the question comes before the tool returns, as the token's does. Any later question goes to the canvas, since the Copilot app may not show a dialog asked after the tool returned. If the user picks Not now, nothing builds.
+4. Once CGP says the DX is ready and DX answers, trades the CGP token for a token of DX's own at `POST <api>/cli/token`, unless it did already. Then it runs `curl -fsSL <url>/cli | bash` with that token in `MOD_TENANT_AUTHORIZATION`. That installs the Moderne CLI, signed in to DX. If the CLI is signed in to another Moderne, the canvas asks first. The user signs in to Moderne's web page with the account Moderne gave them.
+5. Starts `mod publish ~/moderne/<name> --sync-csv github://github.com/<org> --code-graph` in the background, publishing to DX's `<api>/lst/publish`, and opens the `moderne-code-graph` canvas on it. Once the build ends, that canvas offers to open Moderne, and a few `mod copilot chat` sessions to start.
+
+The agent gets a message as each step finishes, and the skill tells it what to talk about while the build runs.
+
+Calling `moderne_unbox` again adds another organization. Once the Moderne CLI is signed in to a Moderne this machine unboxed, the tool needs no token and doesn't call CGP. It reads the store's `repos.csv` with the CLI's own token, asks which organization to add, and starts its build. Every organization builds in the same folder, `~/moderne/<name>`, since `--sync-csv` clones and deletes one repository at a time. Its listing replaces only that organization's rows in the store and keeps the others. The code graph canvas draws each build in turn. While a build runs, the tool starts no other, and says so.
+
+Each Moderne is recorded in `dx/<name>.json` under the Moderne CLI's home, which only its owner can read. It names the organizations this machine built, and the latest build. It keeps the CGP token only until the CLI is signed in. A Copilot session that stops partway picks the launch up again when it starts.
+
+`MODERNE_DX_CGP_URL` points the tool at another Code Genome Project, as it does for DX.
+
+To try the flow before CGP and DX serve it, `node test/stand-in.mjs <folder>` runs a stand-in for both on loopback. It prints a token, and the `MODERNE_DX_CGP_URL` to start Copilot with. The rest is real: the `mod` on the PATH builds the organization and publishes its LSTs to the stand-in, which keeps them in the folder. `copilot --plugin-dir <this repository>` loads this plugin without installing it.
+
+The stand-in plays a Moderne that staff started ahead of time, named `github`. CGP says it is ready. Its store already lists five repositories of GitHub's `github` organization, so unboxing it asks whether to add another organization. `STAND_IN_DX` plays another customer:
+
+- `STAND_IN_DX=empty`: the Moderne is ready. Its store has no LSTs yet, so unboxing asks which organization to build. Give it a folder with no `repos.csv`.
+- `STAND_IN_DX=starting`: staff started the Moderne only just now. CGP reports one more step done every `STAND_IN_STEP_MS` (8 seconds by default), so the canvas shows it come up. Its store is empty too.
+- `STAND_IN_DX=none`: the customer has no Moderne yet, so CGP answers 404.
+
+The stand-in's installer installs nothing, so the CLI stays signed in where it was. The canvas asks to switch it each time, and calling the tool again asks for the token again.
 
 ## Install
 

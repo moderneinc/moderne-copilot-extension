@@ -1,0 +1,38 @@
+# Builds this repository's LST on every push to its default branch, and publishes it to Moderne.
+name: Moderne LST
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: moderne-lst
+  cancel-in-progress: true
+
+jobs:
+  lst:
+    runs-on: ubuntu-latest
+    env:
+      MODERNE_URL: https://acme.moderne.io
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # The build tools this repository needs go here, such as actions/setup-java or actions/setup-node.
+      - uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: "21"
+
+      - name: Install the Moderne CLI from Moderne
+        env:
+          MOD_TENANT_AUTHORIZATION: ${{ secrets.MODERNE_TOKEN }}
+        run: curl -fsSL "$MODERNE_URL/cli" | bash
+
+      - name: Build the LST
+        run: ~/.moderne/cli/bin/mod build .
+
+      - name: Publish it to Moderne
+        run: ~/.moderne/cli/bin/mod publish .
