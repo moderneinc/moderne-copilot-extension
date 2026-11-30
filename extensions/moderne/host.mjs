@@ -45,10 +45,14 @@ export function findMod() {
 // need it. Callers pass only checked values and the paths this extension made.
 export function spawnMod(mod, args, options = {}) {
     if (process.platform === "win32") {
-        const line = [mod, ...args].map((arg) => (/^[\w@+=:,./\\-]+$/.test(arg) ? arg : `"${arg}"`)).join(" ");
-        return spawn(line, { ...options, shell: true, windowsHide: true });
+        return spawn(commandLine([mod, ...args]), { ...options, shell: true, windowsHide: true });
     }
     return spawn(mod, args, options);
+}
+
+// A command for cmd.exe as one line, each part quoted when it needs it.
+function commandLine(parts) {
+    return parts.map((part) => (/^[\w@+=:,./\\-]+$/.test(part) ? part : `"${part}"`)).join(" ");
 }
 
 export function kill(child) {
@@ -64,13 +68,18 @@ export function kill(child) {
 }
 
 // A web page in the user's browser: the program in BROWSER when it is set, as other tools do, else the system's own.
+// Node runs a .cmd or .bat on Windows only through cmd.exe, so such a BROWSER runs as one line there, as spawnMod
+// runs mod.cmd.
 export function openInBrowser(url) {
     const [command, args] = process.env.BROWSER ? [process.env.BROWSER, [url]]
         : process.platform === "darwin" ? ["open", [url]]
             : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]]
                 : ["xdg-open", [url]];
+    const options = { stdio: "ignore", detached: true, windowsHide: true };
     try {
-        const child = spawn(command, args, { stdio: "ignore", detached: true, windowsHide: true });
+        const child = process.platform === "win32" && /\.(cmd|bat)$/i.test(command)
+            ? spawn(commandLine([command, ...args]), { ...options, shell: true })
+            : spawn(command, args, options);
         child.on("error", (e) => log(`could not open ${url}: ${e.message}`));
         child.unref();
     } catch (e) {
