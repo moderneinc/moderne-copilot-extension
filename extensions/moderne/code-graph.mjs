@@ -6,8 +6,9 @@
 // page's script, and the Node reader that streams the run from code-graph.db to the page.
 //
 // When moderne_unbox started the build, the canvas also names the Moderne it publishes to. Once the
-// build ends, it offers to open that Moderne, and a few mod copilot chat sessions to start on it. Each
-// GitHub organization added to that Moderne builds in the same folder, so the canvas draws each in turn.
+// build ends, it offers to open that Moderne, and a few mod copilot chat sessions to start on it. For a
+// Moderne with an admin user, it copies the password too. Each GitHub organization added to that Moderne
+// builds in the same folder, so the canvas draws each in turn.
 //
 // It is served as the changeset canvas is: from a loopback server, with a random token at the start
 // of each path and a Host header that must name the server. It answers GET, and POST only from its
@@ -211,6 +212,7 @@ async function respond(req, res, token, port, graph, moderne, log) {
         const launch = moderne.moderne();
         return send(200, "application/json", JSON.stringify(launch ? {
             url: launch.url,
+            admin: launch.admin,
             buildEnded: launch.buildEnded,
             sessions: SESSIONS.map(({ id, label }) => ({ id, label })),
         } : null));

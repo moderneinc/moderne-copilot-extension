@@ -1,21 +1,23 @@
 // Unboxes a Moderne: the moderne_unbox tool and the moderne-unbox canvas.
 //
-// Moderne starts each customer's Moderne DX ahead of time, with the customer's Code Genome Project token. The
-// tool asks the user for that token, in the host's own dialog or, where the host has none, in the canvas. It
-// asks CGP for the DX of that token. It reads which GitHub organizations the LSTs in the DX's store come from.
-// Then it asks whether to add another organization, or which one to build when the store has none. Then this
-// follows the DX until it is ready and sets up the Moderne CLI for it, signed in with a token the DX trades for
-// its CGP token. A mod already on this machine is pointed at the DX, as DX's installer does once it has installed
-// one. Where there is none, DX's installer runs: `curl <url>/cli | bash`. Then it starts
-// `mod publish --sync-csv github://github.com/<org> --code-graph` and opens the code graph canvas on it. The
-// agent hears about each of those steps in a message, so it can talk to the user while they happen.
+// The tool asks the user for their Code Genome Project token, in the host's own dialog or, where the host has
+// none, in the canvas. It asks CGP for the Moderne DX of that token. CGP starts one the first time a customer's
+// token asks, or answers with the one they have. It reads which GitHub organizations the LSTs in the DX's store
+// come from. Then it asks whether to add another organization, or which one to build when the store has none.
+// Then this follows the DX until it is ready and sets up the Moderne CLI for it, signed in with a token the DX
+// trades for its CGP token. A mod already on this machine is pointed at the DX, as DX's installer does once it has
+// installed one. Where there is none, DX's installer runs: `curl <url>/cli | bash`. Then it starts
+// `mod publish --sync-csv github://github.com/<org> --organization <org> --code-graph` and opens the code graph
+// canvas on it. The agent hears about each of those steps in a message, so it can talk to the user while they
+// happen.
 //
 // Once the CLI is signed in to a Moderne this machine unboxed, calling the tool again needs no token and no CGP.
 // It asks which organization to add, and builds it with the CLI's own token. Every organization builds in the
-// same folder, since --sync-csv clones and deletes one repository at a time.
+// same folder, since --sync-csv clones and deletes one repository at a time. DX keeps the other organizations'
+// rows in its store's repos.csv, so --organization builds only the one added.
 //
 // The CGP token never reaches the agent. It is kept in the launch's file, which only its owner can read, until
-// the CLI is signed in.
+// the CLI is set up. A DX CGP started has an admin user. Its password stays in that file and the canvases.
 //
 // The canvas is served like the others: loopback, a random token at the start of each path, and a Host header
 // that must name the server. It answers GET, and POST only for the user's answers, from its own page.
@@ -44,16 +46,18 @@ const TOKEN = /^\S{8,512}$/;
 // The list of repositories DX's store has LSTs for, where mod publish keeps it.
 const REPOS_CSV = "lst/publish/io/moderne/organization/sources/repos/1.0.0/repos-1.0.0.csv";
 
-// What the user sees while the DX comes up, in order. CGP reports the first two. The weights say how much of
+// What the user sees while the DX comes up, in order. CGP reports the first three. The weights say how much of
 // the M each step assembles, and `expected` how long it usually takes, in seconds, so the M keeps moving. A
 // headline gets the DX's host and the step's own record.
 const STEPS = [
-    { id: "name", headline: (host) => `Naming it ${host}`, weight: 0.08, expected: 10 },
-    { id: "certificate", headline: () => "Getting its certificate", weight: 0.24, expected: 60 },
-    { id: "start", headline: () => "Starting Moderne", weight: 0.37, expected: 120 },
+    { id: "machine", headline: () => "Starting its machine", weight: 0.15, expected: 90 },
+    { id: "name", headline: (host) => `Naming it ${host}`, weight: 0.07, expected: 10 },
+    { id: "certificate", headline: () => "Getting its certificate", weight: 0.2, expected: 60 },
+    { id: "start", headline: () => "Starting Moderne", weight: 0.3, expected: 120 },
     { id: "cli", headline: (host, step) => (step?.how === "point" ? `Pointing the Moderne CLI at ${host}`
-        : `Installing the Moderne CLI from ${host}`), weight: 0.31, expected: 90 },
+        : `Installing the Moderne CLI from ${host}`), weight: 0.28, expected: 90 },
 ];
+const CGP_STEPS = ["machine", "name", "certificate"];
 
 const cgpUrl = () => (process.env.MODERNE_DX_CGP_URL || "https://api.codegenomeproject.org").replace(/\/+$/, "");
 const launchesDir = () => join(cliHome(), "dx");
@@ -102,7 +106,9 @@ export function unbox(getSession) {
         }
         const current = STEPS.find((step) => record.steps?.[step.id]?.state !== "DONE");
         if (!current) {
-            return { phase: "ready", headline: "Moderne is ready", detail: host, progress: 1, url: record.url };
+            // The admin's password goes only to this canvas's own page, which copies it for the user.
+            return { phase: "ready", headline: "Moderne is ready", detail: host, progress: 1, url: record.url,
+                admin: record.admin ?? null };
         }
         return { phase: "starting", headline: current.headline(host, record.steps?.[current.id]), detail: host,
             progress: progressOf(record) };
@@ -320,6 +326,7 @@ export function unbox(getSession) {
                 workingSet: before?.workingSet ?? join(homedir(), "moderne", instance.name),
                 organizations: before?.organizations ?? [],
                 organization: undefined, // the organization this launch builds, once the user names it
+                admin: adminOf(instance.admin) ?? before?.admin,
                 steps: stepsOf(instance, {}),
             };
             launch.record = record;
@@ -339,7 +346,7 @@ export function unbox(getSession) {
         record.organization = org || undefined;
         save(record);
         follow(record, peeked?.token).catch((e) => fail("Moderne did not start", e));
-        const now = record.state === "READY" ? "is already running." : "is still starting. It can take a few minutes.";
+        const now = record.state === "READY" ? "is already running." : "is starting. It can take a few minutes.";
         const holds = stored === null ? "" : stored.length ? ` It has LSTs for ${listed(stored)}.` : " It has no LSTs yet.";
         return `Moderne at ${record.url} ${now}${holds} ` + (org
             ? `Next the Moderne CLI on this machine is set up for it. Then the build of ${org} starts. The moderne-unbox ` +
@@ -369,11 +376,13 @@ export function unbox(getSession) {
 
     // --- CGP --------------------------------------------------------------------------------------
 
-    // What CGP answers about the token's DX at GET /dx/instance.
-    async function askCgp(token) {
+    // What CGP answers about the token's DX at /dx/instance. POST starts one for a customer who has none, and GET
+    // only asks.
+    async function askCgp(token, method = "GET") {
         let response;
         try {
             response = await fetch(`${cgpUrl()}/dx/instance`, {
+                method,
                 headers: { Authorization: `Bearer ${token}`, Accept: "application/json" },
                 signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
             });
@@ -389,16 +398,17 @@ export function unbox(getSession) {
         return { status: response.status, body };
     }
 
-    // The DX that Moderne started for the token. CGP answers 404 for a customer who has none yet.
+    // The token's DX: the one the customer has, or one CGP starts for them now, which it answers with 202. CGP answers
+    // 503 when it can't start one.
     async function find(token) {
-        const { status, body } = await askCgp(token);
-        if (status !== 200) {
+        const { status, body } = await askCgp(token, "POST");
+        if (status !== 200 && status !== 202) {
             throw refused(status, body);
         }
         return instanceOf(body);
     }
 
-    // CGP won't go on. Its `problem` is worded for the user, such as a customer with no DX yet, so it is passed on as is.
+    // CGP won't go on. Its `problem` is worded for the user, such as why it can't start a DX, so it is passed on as is.
     function refused(status, body) {
         if (status === 401) {
             return new UnboxError("The Code Genome Project did not accept that token. Check it with Moderne.");
@@ -409,7 +419,8 @@ export function unbox(getSession) {
         return new UnboxError(body?.problem ?? `The Code Genome Project answered ${status}.`);
     }
 
-    // The DX in CGP's answer, which must be named. A step CGP could not finish ends the launch, with CGP's problem.
+    // The DX in CGP's answer, which must be named. A DX that FAILED, or a step CGP could not finish, ends the launch,
+    // with CGP's problem.
     function instanceOf(body) {
         const name = String(body?.name ?? "");
         const url = String(body?.url ?? "");
@@ -417,20 +428,20 @@ export function unbox(getSession) {
         if (!NAME.test(name) || !/^https?:\/\/[^/\s]+$/.test(url) || !/^https?:\/\/[^/\s]+$/.test(api)) {
             throw new UnboxError("The Code Genome Project answered with a Moderne it did not name.");
         }
-        if (Array.isArray(body.steps) && body.steps.some((step) => step?.state === "FAILED")) {
+        if (body.state === "FAILED" || (Array.isArray(body.steps) && body.steps.some((step) => step?.state === "FAILED"))) {
             throw new UnboxError(body.problem ?? `${hostOf(url)} did not come up. Ask Moderne to look at ${name}.`);
         }
         return body;
     }
 
-    // CGP's steps merged into what the record had, each keeping when it started.
+    // CGP's steps merged into what the record had, each keeping when it started. A DX that is READY has done all of
+    // CGP's. So has one whose answer leaves a step out, such as the machine of a DX that CGP didn't start.
     function stepsOf(instance, before) {
         const steps = { ...before };
         const now = new Date().toISOString();
-        for (const { id, state } of instance.steps ?? []) {
-            if (!STEPS.some((step) => step.id === id)) {
-                continue;
-            }
+        const reported = new Map((instance.steps ?? []).map((step) => [step?.id, step?.state]));
+        for (const id of CGP_STEPS) {
+            const state = instance.state === "READY" || !reported.has(id) ? "DONE" : String(reported.get(id));
             const was = steps[id];
             if (was?.state !== state) {
                 steps[id] = { state, since: state === "RUNNING" || !was ? now : was.since };
@@ -529,8 +540,8 @@ export function unbox(getSession) {
     // `token` is DX's own, when the tool already traded for it.
     async function follow(record, token = null) {
         const until = Date.parse(record.startedAt) + LAUNCH_TIMEOUT_MS;
-        // CGP's part: the DX's name and its certificate, then DX calling CGP. Only READY says all of it, since a DX
-        // that hasn't called lately stays STARTING with both steps done.
+        // CGP's part: the DX's machine, its name and its certificate, then DX calling CGP. Only READY says all of it,
+        // since a DX that hasn't called lately stays STARTING with its steps done. GET asks without starting anything.
         while (record.state !== "READY" && record.steps.start?.state !== "DONE") {
             if (Date.now() > until) {
                 throw new UnboxError(`${record.host} did not come up within ${LAUNCH_TIMEOUT_MS / 60_000} minutes. Ask Moderne to look at ${record.name}.`);
@@ -547,21 +558,21 @@ export function unbox(getSession) {
             if (status === 401 || status === 403 || status === 404 || status === 409) {
                 throw refused(status, body);
             }
-            if (status !== 200) {
+            if (status !== 200 && status !== 202) {
                 log(`CGP answered ${status} for ${record.name}`);
                 continue;
             }
             const instance = instanceOf(body);
             record.steps = stepsOf(instance, record.steps);
             record.state = instance.state;
+            record.admin = adminOf(instance.admin) ?? record.admin;
             save(record);
         }
         // CGP has set up its name and certificate by now. Asking for it sooner would leave a resolver holding the
         // answer that it has none.
         await mark(record, "start", () => untilUp(record, until));
         const installed = record.steps.cli?.state === "DONE" ? null : await mark(record, "cli", () => installCli(record, token));
-        tell(`Moderne is up at ${record.url}. ${cliNow(record)} ` +
-            "The user signs in to its web page with the account Moderne gave them." + (record.organization ? ""
+        tell(`Moderne is up at ${record.url}. ${cliNow(record)} ${signInOf(record)}` + (record.organization ? ""
             : " The user chose not to build a GitHub organization, so no build started. To add one, call moderne_unbox again."));
         if (!record.organization) {
             launch.done = true;
@@ -758,7 +769,10 @@ export function unbox(getSession) {
         mkdirSync(record.workingSet, { recursive: true });
         const logFile = join(launchesDir(), `${record.name}-publish.log`);
         const out = openSync(logFile, "w", 0o600);
-        const args = ["publish", record.workingSet, "--sync-csv", `github://github.com/${organization}`, "--code-graph"];
+        // DX joins the listing into its store's repos.csv, and mod reads that back. --organization builds only this one.
+        // mod matches it to the listing's org1, GitHub's own spelling, with case aside.
+        const args = ["publish", record.workingSet, "--sync-csv", `github://github.com/${organization}`,
+            "--organization", organization, "--code-graph"];
         // DX's store is named for this run, whatever else the CLI's settings name.
         const env = {
             ...process.env,
@@ -980,7 +994,22 @@ export function launchOf(name) {
         // The sessions the canvas offers work on the organization of the build it drew.
         organization: record.build?.organization ?? record.organizations.at(-1) ?? null,
         buildEnded: !!record.build?.endedAt,
+        admin: adminOf(record.admin),
     } : null;
+}
+
+// The admin user CGP answers for a DX it started, as { name, password }, or null for one that has none.
+function adminOf(admin) {
+    const name = admin?.name;
+    const password = admin?.password;
+    return typeof name === "string" && name && typeof password === "string" && password ? { name, password } : null;
+}
+
+// How the user signs in to the DX's web page, for the agent. The password stays in the canvas.
+function signInOf(record) {
+    return record.admin
+        ? `The user signs in to its web page as ${record.admin.name}. The moderne-unbox canvas has the password, so don't ask for it.`
+        : "The user signs in to its web page with the account Moderne gave them.";
 }
 
 // The question about which organization to build. `stored` is what DX's store lists, or null when DX didn't say.
@@ -1133,8 +1162,7 @@ function readLaunch(file) {
         record.build.organization = record.organization;
         delete record.organization;
     }
-    // Files written before also kept an admin password, which nothing uses now.
-    delete record.admin;
+    record.admin = adminOf(record.admin) ?? undefined;
     record.organizations ??= record.build?.organization ? [record.build.organization] : [];
     record.steps ??= {};
     return record;

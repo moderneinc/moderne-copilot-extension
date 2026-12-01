@@ -3,7 +3,7 @@
   The moderne-unbox canvas: a Moderne coming up for this Copilot session. The Moderne M assembles as it
   comes up, and the status below it says what is happening now. Where Copilot shows no dialogs, the page
   asks the user's questions itself, and the note above a question says what was wrong with the last answer.
-  Once Moderne is ready it says how to sign in to it.
+  Once Moderne is ready it says how to sign in to it. For a DX with an admin user, it copies the password.
   unbox.mjs serves it beside assembling-m.js, the drawing, and three routes: status (GET), and answer and
   open (POST, from this page only). Its colours follow the Copilot app's surface and text, light or dark.
   The M's six cells are Moderne's brand colours, with Deep Green for Digital Green on light surfaces.
@@ -104,6 +104,7 @@
     border: 1px solid var(--u-line); background: transparent; color: var(--text);
   }
   button.primary { background: var(--u-action); border-color: var(--u-action); color: var(--u-on-action); }
+  button.quiet { border-color: transparent; color: var(--muted); padding-left: 0; padding-right: 0; }
   #ready { display: flex; flex-direction: column; gap: 8px; }
   .signin { margin: 0; color: var(--muted); font-size: 12px; line-height: 16px; }
 </style>
@@ -123,8 +124,9 @@
   <div id="ready" hidden>
     <div class="row">
       <button type="button" class="primary" id="open">Open Moderne</button>
+      <button type="button" class="quiet" id="copy" hidden>Copy the password</button>
     </div>
-    <p class="signin">Sign in with the account Moderne gave you.</p>
+    <p class="signin" id="signin">Sign in with the account Moderne gave you.</p>
   </div>
 </div>
 <script src="assembling-m.js"></script>
@@ -136,6 +138,7 @@ const READ_MS = 2_000;
 // The M's phase for the launch's. A question holds the tiles turning, and a failure stops and dims them.
 const PHASES = { waiting: "discovering", asking: "discovering", finding: "discovering", starting: "building", ready: "finished", failed: "stopped" };
 let shownQuestion = null;
+let password = null;
 
 function show(status) {
   const progress = Math.max(0, Math.min(1, status.progress ?? 0));
@@ -149,6 +152,12 @@ function show(status) {
   $("note").textContent = status.message ?? "";
   showQuestion(status.question ?? null);
   $("ready").hidden = status.phase !== "ready";
+  if (status.phase === "ready") {
+    // A DX the Code Genome Project started has an admin user. Others sign in as Moderne set them up.
+    password = status.admin?.password ?? null;
+    $("copy").hidden = !password;
+    $("signin").textContent = status.admin ? `Sign in as ${status.admin.name}.` : "Sign in with the account Moderne gave you.";
+  }
 }
 
 // The question, drawn once, so typing isn't lost to the next read.
@@ -211,6 +220,34 @@ async function send(question, choice) {
 }
 
 $("open").addEventListener("click", () => fetch("open", { method: "POST" }).catch(() => {}));
+
+// The clipboard, or, where WebKit keeps it from the page, a selected field and the copy command.
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const field = document.createElement("textarea");
+    field.value = text;
+    field.readOnly = true;
+    field.style.cssText = "position: fixed; opacity: 0;";
+    document.body.append(field);
+    field.select();
+    try {
+      return document.execCommand("copy");
+    } catch {
+      return false;
+    } finally {
+      field.remove();
+    }
+  }
+}
+$("copy").addEventListener("click", async () => {
+  if (password) {
+    $("copy").textContent = (await copyText(password)) ? "Copied" : "Couldn't copy it";
+    setTimeout(() => ($("copy").textContent = "Copy the password"), 2_000);
+  }
+});
 
 // Reads on a timer rather than on animation frames: WebKit gives a page it thinks is hidden no frames,
 // and what the page says must not wait for them.

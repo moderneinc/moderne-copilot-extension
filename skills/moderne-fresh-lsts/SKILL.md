@@ -13,14 +13,14 @@ Ask the user which fits, one question at a time. Recommend the schedule first, s
 
 A long-lived `mod copilot chat` session republishes each organization every 12 hours. `mod publish` skips a repository whose default branch hasn't moved since its last LST, so a pass costs little when little changed.
 
-Each GitHub organization is its own listing. `mod publish <folder> --sync-csv github://github.com/<org>` refreshes that organization's repositories and leaves the others in Moderne as they are. So a refresh names each organization the Moderne holds. Either run the command once for each organization, or give one `/every` goal that lists them all. Never run `--sync-csv` without a listing to mean all of them. In a folder that built before, it rebuilds only the organization that folder built last.
+Each GitHub organization is its own listing. `mod publish <folder> --sync-csv github://github.com/<org> --organization <org>` refreshes that organization's repositories. Moderne keeps the other organizations' rows in its list, and `mod` reads that whole list back, so `--organization` keeps the build to this one. So a refresh names each organization the Moderne holds. Either run the command once for each organization, or give one `/every` goal that lists them all. Never run `--sync-csv` without a listing to mean all of them. In a folder that built before, it rebuilds only the organization that folder built last.
 
 1. The session runs on a machine that stays up. The `moderne-sessions` skill sets one up. On this machine it works only while the machine is awake. Moderne takes LSTs only from admins, so that machine's Moderne CLI signs in with an admin's token.
 2. Start the session with this as its goal, filling in the folder and the organizations. `moderne_unbox` named them when it said what the Moderne has.
 
    ```
    Keep the LSTs of these GitHub organizations fresh: <org>, <org>.
-   For each one, run mod publish <folder> --sync-csv github://github.com/<org>.
+   For each one, run mod publish <folder> --sync-csv github://github.com/<org> --organization <org>.
    Then say which repositories failed to build, and why, in a sentence each.
    ```
 

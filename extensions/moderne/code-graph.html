@@ -7,7 +7,8 @@
   Copilot app's ground.
   When moderne_unbox started the build, the moderne route names the Moderne it publishes to. Once the
   build ends, a panel at the bottom offers to open it, and a few mod copilot chat sessions to start.
-  The panel hides while the next organization's build runs in the same folder.
+  For a Moderne with an admin user, it also copies the password. The panel hides while the next
+  organization's build runs in the same folder.
 -->
 <html lang="en">
 <head>
@@ -67,6 +68,7 @@
     border: 1px solid var(--cg-line); background: transparent; color: inherit;
   }
   button.primary { background: var(--cg-action); border-color: var(--cg-action); color: var(--cg-on-action); }
+  button.quiet { border-color: transparent; color: var(--text-color-muted, var(--cg-muted)); padding-left: 0; padding-right: 0; }
   #sessions { display: flex; flex-direction: column; gap: 4px; }
   #sessions h2 { margin: 4px 0 0; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--text-color-muted, var(--cg-muted)); }
   #sessions button { text-align: left; border-color: transparent; padding: 4px 0; font-weight: 400; }
@@ -79,6 +81,7 @@
 <div id="next" hidden>
   <div class="row">
     <button type="button" class="primary" id="open">Open Moderne</button>
+    <button type="button" class="quiet" id="copy" hidden>Copy the admin password</button>
   </div>
   <div id="sessions">
     <h2>Start a session</h2>
@@ -113,14 +116,43 @@
       $("sessions").append(button);
     }
     $("open").addEventListener("click", () => post("open"));
+    $("copy").addEventListener("click", async () => {
+      const password = moderne?.admin?.password;
+      if (password) {
+        $("copy").textContent = (await copyText(password)) ? "Copied" : "Couldn't copy it";
+        setTimeout(() => ($("copy").textContent = "Copy the admin password"), 2_000);
+      }
+    });
     new ResizeObserver(fit).observe($("next"));
     made = true;
+  }
+  // The clipboard, or, where WebKit keeps it from the page, a selected field and the copy command.
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      const field = document.createElement("textarea");
+      field.value = text;
+      field.readOnly = true;
+      field.style.cssText = "position: fixed; opacity: 0;";
+      document.body.append(field);
+      field.select();
+      try {
+        return document.execCommand("copy");
+      } catch {
+        return false;
+      } finally {
+        field.remove();
+      }
+    }
   }
   function showNext() {
     const show = !!moderne && (drawnEnded || !!moderne.buildEnded);
     if (show && !made) {
       make();
     }
+    $("copy").hidden = !moderne?.admin?.password;
     if ($("next").hidden === show) {
       $("next").hidden = !show;
       fit();
