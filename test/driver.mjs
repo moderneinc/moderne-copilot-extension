@@ -1288,12 +1288,16 @@ function post(url, body, { origin } = {}) {
 
 const rpcOpens = (dir, canvasId) => records(dir).filter((r) => r.kind === "canvas.rpc-open" && r.canvasId === canvasId);
 const launchFile = (dir) => join(dir, "cli-home", "dx", "acme.json");
-const fakePublishes = (dir) => [...fakeLog(dir).matchAll(/publish (\[.*?\]) store=("[^"]*"|null) auth=("[^"]*"|null)$/gm)]
-    .map((m) => ({ args: JSON.parse(m[1]), store: JSON.parse(m[2]), auth: JSON.parse(m[3]) }));
+const fakePublishes = (dir) => [...fakeLog(dir).matchAll(/publish (\[.*?\]) store=("[^"]*"|null) auth=("[^"]*"|null) profile=(\S+)$/gm)]
+    .map((m) => ({ args: JSON.parse(m[1]), store: JSON.parse(m[2]), auth: JSON.parse(m[3]), profile: m[4] }));
 // The commands that changed the stand-in mod's settings, in order: their arguments, and for login the tenant it
-// signed in to.
-const fakeConfigures = (dir) => [...fakeLog(dir).matchAll(/configure (\[.*?\])(?: tenant=(\S+))?$/gm)]
+// signed in to. configuredIn() names the profile each one changed.
+const fakeConfigures = (dir) => [...fakeLog(dir).matchAll(/configure (\[.*?\]) profile=\S+(?: tenant=(\S+))?$/gm)]
     .map((m) => ({ args: JSON.parse(m[1]), ...(m[2] ? { tenant: m[2] } : {}) }));
+const configuredIn = (dir) => [...fakeLog(dir).matchAll(/configure \[.*?\] profile=(\S+)/gm)].map((m) => m[1]);
+// The profiles the stand-in mod created and made active, in order, as "create <name>" and "use <name>".
+const profileChanges = (dir) => [...fakeLog(dir).matchAll(/profiles (create|use) (\S+)$/gm)].map((m) => `${m[1]} ${m[2]}`);
+const modState = (dir) => readJson(join(dir, "fake-mod-state.json"));
 const logins = (dir) => fakeConfigures(dir).filter((c) => c.args[2] === "login");
 const tokensMade = (dir) => (fakeLog(dir).match(/login made a token/g) ?? []).length;
 const LOGIN_ARGS = ["config", "moderne", "login", "-y", "--device-code"];
@@ -1395,8 +1399,13 @@ scenarios.unbox = async function () {
             { args: ["config", "lsts", "artifacts", "maven", "add", `${dx.url}/lst/publish`] },
         ]) && tokensMade(dir) === 1, fakeConfigures(dir));
     check("unbox: no request reaches DX's installer", !existsSync(installed) && !dx.calls.some((c) => c.url === "/cli"), dx.calls);
+    check("unbox: on a fresh machine, the active profile is set up, with no profile made or switched",
+        profileChanges(dir).length === 0 && configuredIn(dir).every((p) => p === "default") && fakePublishes(dir)[0]?.profile === "default" &&
+        sends(dir).some((s) => s.options.prompt.includes("The Moderne CLI's active profile is default.")),
+        { changes: profileChanges(dir), configuredIn: configuredIn(dir) });
     check("unbox: the install log has each command mod ran, and no token", installLog(dir).includes(
-        "$ mod config moderne login -y --device-code") && ![CGP_TOKEN, LOGIN_TOKEN].some((t) => installLog(dir).includes(t)),
+        "$ MODERNE_PROFILE=default mod config moderne login -y --device-code") &&
+        ![CGP_TOKEN, LOGIN_TOKEN].some((t) => installLog(dir).includes(t)),
         installLog(dir));
     const [publish] = fakePublishes(dir);
     const workingSet = join(dir, "home", "moderne", "acme");
@@ -1490,7 +1499,8 @@ scenarios.unboxInCanvas = async function () {
     cgp.server.close();
 };
 
-// The Copilot app can leave a dialog asked after the tool returned unseen, so the CLI question goes to the canvas.
+// A mod from before profiles points at another Moderne, so it is asked whether to switch. The Copilot app can leave a
+// dialog asked after the tool returned unseen, so the question goes to the canvas.
 scenarios.unboxTenantInCanvas = async function () {
     const dir = prepare("unbox-tenant-in-canvas");
     const installed = join(dir, "installed.txt");
@@ -1500,6 +1510,7 @@ scenarios.unboxTenantInCanvas = async function () {
         MODERNE_DX_CGP_URL: cgp.url,
         MODERNE_UNBOX_READ_MS: "100",
         FAKE_TENANT: "https://app.moderne.io",
+        FAKE_NO_PROFILES: "1", // a mod from before profiles asks
         FAKE_TENANT_TOKEN: CLI_TOKEN,
         ELICIT: JSON.stringify([{ action: "accept", content: { token: CGP_TOKEN } }]),
         CALL_TOOL_NAME: "moderne_unbox",
@@ -1521,6 +1532,9 @@ scenarios.unboxTenantInCanvas = async function () {
         sameJson(fakeConfigures(dir).slice(0, 2), [{ args: ["config", "moderne", "edit", dx.url] }, { args: LOGIN_ARGS, tenant: dx.url }]) &&
         !dx.calls.some((c) => c.auth === `Bearer ${CLI_TOKEN}`) && fakePublishes(dir)[0]?.auth === `Bearer ${LOGIN_TOKEN}`,
         { configures: fakeConfigures(dir), publishes: fakePublishes(dir), dx: dx.calls });
+    check("unbox, CLI question: a mod from before profiles gets no profile, and the agent hears of none",
+        readJson(launchFile(dir)).profile === undefined && profileChanges(dir).length === 0 &&
+        !sends(dir).some((s) => s.options.prompt.includes("active profile")), sends(dir).map((s) => s.options.prompt));
     await until(() => sends(dir).some((s) => s.options.prompt.includes("finished")), 10_000);
     run.child.kill("SIGTERM");
     await run.exited;
@@ -1802,7 +1816,8 @@ scenarios.unboxMachineLast = async function () {
     cgp.server.close();
 };
 
-// The user keeps the CLI signed in where it is. Moderne is still running, so the canvas doesn't say it failed to start.
+// The user keeps a mod from before profiles signed in where it is. Moderne is still running, so the canvas doesn't
+// say it failed to start.
 scenarios.unboxTenantKept = async function () {
     const dir = prepare("unbox-tenant-kept");
     const installed = join(dir, "installed.txt");
@@ -1812,6 +1827,7 @@ scenarios.unboxTenantKept = async function () {
         MODERNE_DX_CGP_URL: cgp.url,
         MODERNE_UNBOX_READ_MS: "100",
         FAKE_TENANT: "https://app.moderne.io",
+        FAKE_NO_PROFILES: "1", // a mod from before profiles asks
         ELICIT: JSON.stringify([{ action: "accept", content: { token: CGP_TOKEN } }]),
         CALL_TOOL_NAME: "moderne_unbox",
         CALL_TOOL: JSON.stringify([{}]),
@@ -2186,6 +2202,100 @@ scenarios.unboxNoScope = async function () {
     run2.child.kill("SIGTERM");
     await run2.exited;
     dx2.server.close();
+    cgp.server.close();
+};
+
+// The CLI has a profile for the DX, signed in, beside the active profile on another tenant. That profile is used and
+// made active, with no question, no new profile and no login. The commands the agent gets are plain.
+scenarios.unboxProfileReused = async function () {
+    const dir = prepare("unbox-profile-reused");
+    const dx = await fakeDx(join(dir, "installed.txt"), { repos: STORED });
+    const cgp = await fakeCgp(dx.url, { signIn: "github" });
+    const other = { tenant: "https://app.moderne.io", token: "mat-other-tenant", lsts: [] };
+    writeFileSync(join(dir, "fake-mod-state.json"), JSON.stringify({ active: "default", profiles: {
+        default: other, acme: { tenant: dx.url, token: CLI_TOKEN, lsts: [`${dx.url}/lst/publish`] } } }));
+    const run = startExt(dir, {
+        MODERNE_DX_CGP_URL: cgp.url,
+        MODERNE_UNBOX_READ_MS: "100",
+        MODERNE_PROFILE: "default", // Copilot's own environment names a profile, which the extension's calls don't use
+        ELICIT: JSON.stringify([{ action: "accept", content: { token: CGP_TOKEN } }]),
+        CALL_TOOL_NAME: "moderne_unbox",
+        CALL_TOOL: JSON.stringify([{}]),
+    });
+    const page = await unboxPage(dir);
+    await untilAsked(page, "add");
+    await post(page + "answer", { id: "add", values: { organization: "spring-petclinic" }, choice: "add" }, { origin: new URL(page).origin });
+    await until(() => fakePublishes(dir).length === 1 && rpcOpens(dir, "moderne-code-graph").length === 1, 15_000);
+    check("unbox, profile reused: the DX's profile is made active, with no new profile and no question",
+        sameJson(profileChanges(dir), ["use acme"]) && modState(dir).active === "acme" && !sends(dir).some((s) =>
+            s.options.prompt.includes("asks the user whether the Moderne CLI should use")), { changes: profileChanges(dir), log: fakeLog(dir) });
+    check("unbox, profile reused: its sign-in works, so no edit, no login and no token, and the other profile is as it was",
+        fakeConfigures(dir).length === 0 && tokensMade(dir) === 0 && sameJson(modState(dir).profiles.default, other), modState(dir));
+    check("unbox, profile reused: the build runs in the DX's profile, with its token",
+        fakePublishes(dir)[0]?.profile === "acme" && fakePublishes(dir)[0].auth === `Bearer ${CLI_TOKEN}` &&
+        readJson(launchFile(dir)).profile === "acme", fakePublishes(dir));
+    const graph = rpcOpens(dir, "moderne-code-graph")[0].result.url;
+    await post(graph + "session?id=java", undefined, { origin: new URL(graph).origin });
+    await until(() => sends(dir).some((s) => s.options.prompt.includes("mod copilot chat")), 10_000);
+    const told = sends(dir).map((s) => s.options.prompt);
+    check("unbox, profile reused: the agent hears the profile is now active, and its commands are plain",
+        told.some((p) => p.includes("The Moderne CLI's active profile is now acme.")) &&
+        told.some((p) => p.includes(": mod publish ")) && told.some((p) => p.includes(" mod copilot chat ")) &&
+        !told.some((p) => p.includes("MODERNE_PROFILE")), told);
+    await until(() => sends(dir).some((s) => s.options.prompt.includes("finished")), 10_000);
+    run.child.kill("SIGTERM");
+    await run.exited;
+    dx.server.close();
+    cgp.server.close();
+};
+
+// The active profile has another tenant. The DX gets a new profile, named as DX's installer names it, which is set up,
+// signed in and made active, with no question. The other profile stays as it was. Called again after the user made
+// the other profile active, the tool needs no token and makes the DX's profile active again.
+scenarios.unboxProfileAdded = async function () {
+    const dir = prepare("unbox-profile-added");
+    const dx = await fakeDx(join(dir, "installed.txt"), { repos: STORED });
+    const cgp = await fakeCgp(dx.url, { signIn: "github" });
+    const named = new URL(dx.url).host.replace(":", "-");
+    const env = { MODERNE_DX_CGP_URL: cgp.url, MODERNE_UNBOX_READ_MS: "100", FAKE_TENANT: "https://app.moderne.io",
+        FAKE_TENANT_TOKEN: "mat-other-tenant", CALL_TOOL_NAME: "moderne_unbox", CALL_TOOL: JSON.stringify([{}]) };
+    const run = startExt(dir, { ...env, ELICIT: JSON.stringify([{ action: "accept", content: { token: CGP_TOKEN } }]) });
+    const page = await unboxPage(dir);
+    await untilAsked(page, "add");
+    await post(page + "answer", { id: "add", values: { organization: "spring-petclinic" }, choice: "add" }, { origin: new URL(page).origin });
+    await until(() => fakePublishes(dir).length === 1, 15_000);
+    check("unbox, profile added: a profile named after the DX's host is made and made active, with no question",
+        sameJson(profileChanges(dir), [`create ${named}`, `use ${named}`]) && modState(dir).active === named &&
+        !sends(dir).some((s) => s.options.prompt.includes("asks the user whether the Moderne CLI should use")), profileChanges(dir));
+    check("unbox, profile added: it is pointed at DX, signed in and given DX's store, and the other profile is as it was",
+        sameJson(fakeConfigures(dir).map((c) => c.args[2]), ["edit", "login", "artifacts"]) &&
+        configuredIn(dir).every((p) => p === named) && modState(dir).profiles.default.tenant === "https://app.moderne.io" &&
+        modState(dir).profiles.default.token === "mat-other-tenant" && fakePublishes(dir)[0]?.profile === named,
+        { configures: fakeConfigures(dir), configuredIn: configuredIn(dir), state: modState(dir) });
+    check("unbox, profile added: the agent hears the new profile is active, and its build command is plain", sends(dir).some((s) =>
+        s.options.prompt.includes(`The Moderne CLI's active profile is now ${named}.`)) && !sends(dir).some((s) =>
+        s.options.prompt.includes("MODERNE_PROFILE")) && sends(dir).some((s) => s.options.prompt.includes(": mod publish ")),
+        sends(dir).map((s) => s.options.prompt));
+    await until(() => sends(dir).some((s) => s.options.prompt.includes("finished")), 10_000);
+    run.child.kill("SIGTERM");
+    await run.exited;
+
+    // The user makes the other profile active again. Then the tool is called again.
+    writeFileSync(join(dir, "fake-mod-state.json"), JSON.stringify({ ...modState(dir), active: "default" }));
+    rmSync(join(dir, "out.jsonl"), { force: true });
+    const again = startExt(dir, { ...env, FAKE_PUBLISH_MS: "300", ELICIT: JSON.stringify([
+        { action: "accept", content: { organization: "spring-petclinic" } }]) });
+    await until(() => tools(dir).length === 1, 15_000);
+    check("unbox, profile added: called again, no token is asked, and the DX's profile is made active again",
+        sameJson(elicitations(dir).map(askedFor), [["organization"]]) && profileChanges(dir).at(-1) === `use ${named}` &&
+        modState(dir).active === named && typeof tools(dir)[0].result === "string" &&
+        tools(dir)[0].result.includes(`The Moderne CLI's active profile is now ${named}.`), { tool: tools(dir)[0], changes: profileChanges(dir) });
+    await until(() => fakePublishes(dir).length === 2, 15_000);
+    check("unbox, profile added: that build runs in the DX's profile too", fakePublishes(dir)[1]?.profile === named &&
+        fakePublishes(dir)[1].auth === `Bearer ${LOGIN_TOKEN}`, fakePublishes(dir));
+    again.child.kill("SIGTERM");
+    await again.exited;
+    dx.server.close();
     cgp.server.close();
 };
 

@@ -4,7 +4,8 @@
 // none, in the canvas. It asks CGP for the Moderne DX of that token. CGP starts one the first time a customer's
 // token asks, or answers with the one they have. Then this follows the DX until it is ready and sets up the Moderne
 // CLI for it. A mod already on this machine is used. Where there is none, DX's installer runs: `curl <url>/cli |
-// bash`. The CLI signs in with its own login, `mod config moderne login --device-code`, which makes a personal
+// bash`. A CLI with profiles keeps the DX in a profile of its own, which becomes the active one, so no other tenant
+// is repointed. The CLI signs in with its own login, `mod config moderne login --device-code`, which makes a personal
 // access token in the user's name. The canvas shows its code and opens its sign-in page. Each login makes a new
 // token, so a CLI whose sign-in still works keeps it. Then the canvas asks which GitHub organization to build,
 // saying what the DX's store has. Then it starts `mod publish --sync-csv github://github.com/<org> --organization
@@ -340,8 +341,9 @@ export function unbox(getSession) {
     }
 
     // Called again for a Moderne this machine unboxed, with the CLI signed in to it. No token, and no CGP. A sign-in that
-    // no longer works signs in again in the background, and the canvas asks the question after it.
-    async function addAgain({ record, token }, given) {
+    // no longer works signs in again in the background, and the canvas asks the question after it. A build makes the
+    // DX's profile the active one again, where the user has made another active since.
+    async function addAgain({ record, token, profiles }, given) {
         launch.record = record;
         try {
             const listing = await readStore(record.api, token, AbortSignal.timeout(PEEK_MS));
@@ -361,10 +363,22 @@ export function unbox(getSession) {
             }
             const holds = stored === null ? "" : stored.length ? `Moderne at ${record.url} already has LSTs for ${listed(stored)}. `
                 : `Moderne at ${record.url} has no LSTs yet. `;
-            return holds + await startBuild(record, org, token);
+            const active = await makeActive(record, profiles) ? `The Moderne CLI's active profile is now ${record.profile}. ` : "";
+            return holds + active + await startBuild(record, org, token);
         } catch (e) {
             return failedNow("Couldn't add the organization", e, "The build did not start");
         }
+    }
+
+    // Makes the launch's profile the active one where it isn't, so the commands the agent gets reach this DX. Answers
+    // whether it did.
+    async function makeActive(record, profiles) {
+        if (!profiles || !record.profile || profiles.some((p) => p.active && p.name === record.profile)) {
+            return false;
+        }
+        await runOrStop(findMod(), ["config", "profiles", "use", record.profile], join(launchesDir(), `${record.name}-install.log`),
+            `The Moderne CLI could not make ${record.profile} its active profile.`);
+        return true;
     }
 
     // --- CGP --------------------------------------------------------------------------------------
@@ -574,20 +588,30 @@ export function unbox(getSession) {
                 throw new UnboxError(`curl -fsSL ${record.url}/cli | bash installed no mod. Its log is ${logFile}.`);
             }
         }
-        const tenant = await tenantOf(mod);
-        const here = !!tenant && isTenant(record, tenant);
-        if (tenant && !here) {
-            await askToSwitch(record, tenant);
+        // A CLI with profiles keeps this DX in a profile of its own, so no other tenant is repointed. An older CLI is
+        // asked whether to switch.
+        const profiles = await listProfiles(mod);
+        let tenant;
+        if (profiles) {
+            tenant = (await useProfile(mod, record, profiles, logFile)).tenant;
+        } else {
+            delete record.profile;
+            tenant = await tenantOf(mod);
+            if (tenant && !isTenant(record, tenant)) {
+                await askToSwitch(record, tenant);
+            }
         }
+        const here = !!tenant && isTenant(record, tenant);
         // 401 is a token that expired or was revoked. A CLI with no token, or pointed elsewhere, signs in too.
-        let token = here ? await tenantToken().catch(() => null) : null;
+        let token = here ? await tenantToken(record.profile).catch(() => null) : null;
         let listing = token ? await untilListed(record, token) : null;
         if (!listing || listing.status === 401) {
             if (!here) {
-                await runOrStop(mod, ["config", "moderne", "edit", record.url], logFile, `The Moderne CLI could not point at ${record.host}.`);
+                await runOrStop(mod, ["config", "moderne", "edit", record.url], logFile, `The Moderne CLI could not point at ${record.host}.`,
+                    record.profile);
             }
             await login(mod, record, logFile);
-            token = await tenantToken();
+            token = await tenantToken(record.profile);
             listing = await untilListed(record, token);
             if (listing.status === 401) {
                 throw new UnboxError(`${record.host} did not take the token the Moderne CLI made when the user signed in. ` +
@@ -601,7 +625,31 @@ export function unbox(getSession) {
         return { token, stored: listing.organizations };
     }
 
-    // The CLI is signed in to another Moderne, so the canvas asks whether to point it at this one.
+    // The profile this DX's settings go in, made the active profile unless it is already. It is a profile whose tenant is
+    // the DX, else the active profile while it has no tenant, else one named after the DX's host as DX's installer names
+    // it. A profile of a Moderne App isn't used. The launch's file and its cli step keep the name.
+    async function useProfile(mod, record, profiles, logFile) {
+        const ours = (p) => !p.app && !!p.tenant && isTenant(record, p.tenant);
+        const active = profiles.find((p) => p.active);
+        const named = profileNameOf(record);
+        let chosen = (active && ours(active) ? active : profiles.find(ours)) ?? (active && !active.tenant ? active : null) ??
+            profiles.find((p) => p.name === named);
+        if (!chosen) {
+            await runOrStop(mod, ["config", "profiles", "create", named], logFile, `The Moderne CLI could not make the profile ${named}.`);
+            chosen = { name: named, active: false, tenant: null };
+        }
+        if (!chosen.active) {
+            await runOrStop(mod, ["config", "profiles", "use", chosen.name], logFile,
+                `The Moderne CLI could not make ${chosen.name} its active profile.`);
+        }
+        record.profile = chosen.name;
+        record.steps.cli = { ...record.steps.cli, profile: chosen.name, madeActive: !chosen.active };
+        save(record);
+        return chosen;
+    }
+
+    // The CLI is signed in to another Moderne, so the canvas asks whether to point it at this one. Only a CLI with no
+    // profiles asks this.
     async function askToSwitch(record, tenant) {
         tell(`The moderne-unbox canvas asks the user whether the Moderne CLI should use ${record.host} instead of ` +
             `${hostOf(tenant)}. Tell them to answer it there. Moderne waits for the answer.`);
@@ -623,13 +671,13 @@ export function unbox(getSession) {
     // with what mod said.
     async function login(mod, record, logFile) {
         const args = ["config", "moderne", "login", "-y", "--device-code"];
-        appendFileSync(logFile, `$ mod ${args.join(" ")}\n`);
+        appendFileSync(logFile, `$ ${record.profile ? `MODERNE_PROFILE=${record.profile} ` : ""}mod ${args.join(" ")}\n`);
         log(`signing the Moderne CLI in to ${record.url}`);
         let output = "";
         const ended = await new Promise((resolve) => {
             let child;
             try {
-                child = spawnMod(mod, args, { stdio: ["ignore", "pipe", "pipe"] });
+                child = spawnMod(mod, args, { env: envFor(record.profile), stdio: ["ignore", "pipe", "pipe"] });
             } catch (e) {
                 return resolve({ code: null, error: e.message });
             }
@@ -682,31 +730,31 @@ export function unbox(getSession) {
     // credential set on it. Each build names the store itself, so this failing doesn't stop the launch.
     async function addStore(mod, record, logFile) {
         const store = `${record.api}/lst/publish`;
-        const shown = await runLogged(mod, ["config", "lsts", "artifacts", "maven", "show"], logFile);
+        const shown = await runLogged(mod, ["config", "lsts", "artifacts", "maven", "show"], logFile, record.profile);
         if (shown.code === 0 && shown.output.split(/\r?\n/).some((line) => line.trim() === store)) {
             return;
         }
-        await runLogged(mod, ["config", "lsts", "artifacts", "maven", "add", store], logFile);
+        await runLogged(mod, ["config", "lsts", "artifacts", "maven", "add", store], logFile, record.profile);
     }
 
     // Runs mod, and ends the launch with what it said unless it exits 0.
-    async function runOrStop(mod, args, logFile, what) {
-        const { code, output } = await runLogged(mod, args, logFile);
+    async function runOrStop(mod, args, logFile, what, profile = null) {
+        const { code, output } = await runLogged(mod, args, logFile, profile);
         if (code !== 0) {
             const said = failureOf(output);
             throw new UnboxError(`${what}${said ? ` It said: ${said}` : ""} Its log is ${logFile}.`, "The Moderne CLI is not set up");
         }
     }
 
-    // Runs mod with its output added to the log, under a line that names the command. Answers its exit code, or null
-    // when it didn't start or didn't finish in time, and what it printed.
-    function runLogged(mod, args, logFile) {
-        appendFileSync(logFile, `$ mod ${args.join(" ")}\n`);
+    // Runs mod in `profile`, as envFor() does, with its output added to the log under a line that names the command.
+    // Answers its exit code, or null when it didn't start or didn't finish in time, and what it printed.
+    function runLogged(mod, args, logFile, profile = null) {
+        appendFileSync(logFile, `$ ${profile ? `MODERNE_PROFILE=${profile} ` : ""}mod ${args.join(" ")}\n`);
         return new Promise((resolve) => {
             let output = "";
             let child;
             try {
-                child = spawnMod(mod, args, { stdio: ["ignore", "pipe", "pipe"] });
+                child = spawnMod(mod, args, { env: envFor(profile), stdio: ["ignore", "pipe", "pipe"] });
             } catch (e) {
                 appendFileSync(logFile, `${e.message}\n`);
                 return resolve({ code: null, output: e.message });
@@ -764,52 +812,50 @@ export function unbox(getSession) {
         }
     }
 
-    // The tenant the CLI calls now, as `mod config moderne show` says it, or null.
+    // The tenant the CLI's active profile calls, as `mod config moderne show` says it, or null.
     async function tenantOf(mod) {
-        return new Promise((resolve) => {
-            const child = spawnMod(mod, ["config", "moderne", "show"]);
-            let out = "";
-            child.stdout.on("data", (data) => (out += data));
-            child.on("error", () => resolve(null));
-            const timer = setTimeout(() => kill(child), 60_000);
-            child.on("close", (code) => {
-                clearTimeout(timer);
-                resolve(code === 0 ? /directed to (https?:\/\/\S+)/.exec(out)?.[1]?.replace(/[.,]$/, "") ?? null : null);
-            });
-        });
+        const { code, out } = await query(mod, ["config", "moderne", "show"]);
+        return code === 0 ? /directed to (https?:\/\/\S+)/.exec(out)?.[1]?.replace(/[.,]$/, "") ?? null : null;
     }
 
-    // The token the CLI signed in with.
-    async function tenantToken() {
+    // The token the CLI signed in with, in `profile` or else in the active profile.
+    async function tenantToken(profile = null) {
         const mod = findMod();
         if (!mod) {
             throw new UnboxError("There is no mod on this machine to start the build with.");
         }
-        return new Promise((resolve, reject) => {
-            const child = spawnMod(mod, ["config", "get", "tenant.authorization", "--reveal"]);
-            let out = "";
-            child.stdout.on("data", (data) => (out += data));
-            child.on("error", (e) => reject(new UnboxError(`mod could not say what it is signed in with: ${e.message}`)));
-            const timer = setTimeout(() => kill(child), 60_000);
-            child.on("close", (code) => {
-                clearTimeout(timer);
-                const token = out.trim().replace(/^Bearer\s+/i, "");
-                code === 0 && token ? resolve(token) : reject(new UnboxError("The Moderne CLI is not signed in. Run moderne_unbox again."));
-            });
-        });
+        const { code, out } = await query(mod, ["config", "get", "tenant.authorization", "--reveal"], profile);
+        const token = out.trim().replace(/^Bearer\s+/i, "");
+        if (code !== 0 || !token) {
+            throw new UnboxError("The Moderne CLI is not signed in. Run moderne_unbox again.");
+        }
+        return token;
     }
 
-    // The Moderne this machine unboxed that the CLI is signed in to now, with the CLI's token, or null.
+    // The Moderne this machine unboxed that the CLI is signed in to, with the CLI's token, or null. A launch is looked
+    // for in the profile it set up. One from before profiles, or whose profile is gone, is the active profile's tenant.
+    // Answers the profiles too, where the CLI has them.
     async function signedIn() {
         const known = launches();
         const mod = known.length > 0 ? findMod() : null;
         if (!mod) {
             return null;
         }
+        const profiles = await listProfiles(mod);
+        for (const record of known.filter((r) => profiles?.some((p) => p.name === r.profile && p.tenant && isTenant(r, p.tenant)))) {
+            const token = await tenantToken(record.profile).catch(() => null);
+            if (token) {
+                return { record, token, profiles };
+            }
+        }
         const tenant = await tenantOf(mod);
         const record = tenant ? known.find((r) => isTenant(r, tenant)) : null;
         const token = record ? await tenantToken().catch(() => null) : null;
-        return token ? { record, token } : null;
+        if (!token) {
+            return null;
+        }
+        record.profile = profiles?.find((p) => p.active)?.name;
+        return { record, token, profiles };
     }
 
     // Starts a build in the background and opens the code graph canvas on it. The build outlives this process,
@@ -826,9 +872,9 @@ export function unbox(getSession) {
         // mod matches it to the listing's org1, GitHub's own spelling, with case aside.
         const args = ["publish", record.workingSet, "--sync-csv", `github://github.com/${organization}`,
             "--organization", organization, "--code-graph"];
-        // DX's store is named for this run, whatever else the CLI's settings name.
+        // DX's store is named for this run, whatever else the CLI's settings name. It runs in the DX's profile.
         const env = {
-            ...process.env,
+            ...envFor(record.profile),
             MOD_LSTS_ARTIFACTS_MAVEN_0_URL: `${record.api}/lst/publish`,
             MOD_LSTS_ARTIFACTS_MAVEN_0_AUTHORIZATION: `Bearer ${token}`,
         };
@@ -1315,11 +1361,58 @@ function stillBuilding(record) {
 }
 
 // What became of the Moderne CLI on this machine, for the agent. A step that doesn't say which way was an install,
-// as every one was before the extension used a mod already on the machine.
+// as every one was before the extension used a mod already on the machine. It names the profile, where there is one.
 function cliNow(record) {
-    return record.steps.cli?.how === "point"
+    const { how, profile, madeActive } = record.steps.cli ?? {};
+    const now = how === "point"
         ? `The Moderne CLI on this machine now uses ${record.host} and is signed in to it.`
         : `The Moderne CLI on this machine was installed from ${record.host} and is signed in to it.`;
+    return profile ? `${now} The Moderne CLI's active profile is ${madeActive ? "now " : ""}${profile}.` : now;
+}
+
+// The environment of a mod command for this DX: in `profile` where one is given, else in the active profile, whatever
+// MODERNE_PROFILE Copilot's own environment holds.
+function envFor(profile) {
+    const { MODERNE_PROFILE: _, ...env } = process.env;
+    return profile ? { ...env, MODERNE_PROFILE: profile } : env;
+}
+
+// Runs mod for what it prints, as envFor() does. Answers its exit code, or null when it didn't start or finish within a
+// minute, and its stdout.
+function query(mod, args, profile = null) {
+    return new Promise((resolve) => {
+        let child;
+        try {
+            child = spawnMod(mod, args, { env: envFor(profile), stdio: ["ignore", "pipe", "ignore"] });
+        } catch {
+            return resolve({ code: null, out: "" });
+        }
+        let out = "";
+        child.stdout.on("data", (data) => (out += data));
+        child.on("error", () => resolve({ code: null, out }));
+        const timer = setTimeout(() => kill(child), 60_000);
+        child.on("close", (code) => {
+            clearTimeout(timer);
+            resolve({ code, out });
+        });
+    });
+}
+
+// The CLI's profiles, as `mod config profiles list --json` lists them: each one's name, whether it is active, its
+// tenant, and the Moderne App it acts as. Null for a CLI from before profiles, which doesn't know the command.
+async function listProfiles(mod) {
+    const { code, out } = await query(mod, ["config", "profiles", "list", "--json"]);
+    try {
+        const profiles = code === 0 ? JSON.parse(out.slice(out.indexOf("["))) : null;
+        return Array.isArray(profiles) && profiles.every((p) => typeof p?.name === "string") ? profiles : null;
+    } catch {
+        return null;
+    }
+}
+
+// The profile DX's installer gives a DX: its host and port, in lowercase, with a dash for the colon.
+function profileNameOf(record) {
+    return record.host.toLowerCase().replaceAll(":", "-");
 }
 
 function hostOf(url) {

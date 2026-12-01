@@ -92,12 +92,31 @@ if (args[0] === "agent" && args[1] === "close") {
     return;
 }
 
-// `mod publish <dir> --sync-csv <listing> --code-graph`: logs its arguments and the LST store it was given in
-// MOD_LSTS_ARTIFACTS_MAVEN_0_*, then prints the summary mod prints, after FAKE_PUBLISH_MS (default 300).
-// FAKE_PUBLISH_FAIL=1 exits 1 with no summary.
+// The CLI's settings, which the config commands below read and write. Each profile has a tenant, a token and where it
+// publishes LSTs, and one profile is active. They are kept in FAKE_MOD_STATE, a JSON file, when it is set. A file with
+// only { tenant, token, lsts } is the default profile alone. FAKE_TENANT and FAKE_TENANT_TOKEN are the default
+// profile's tenant and token before any command changes them. MODERNE_PROFILE picks the profile in effect, as mod
+// does. With FAKE_NO_PROFILES it plays a mod from before profiles: it has only the default profile, ignores
+// MODERNE_PROFILE and doesn't know `mod config profiles`.
+const stateFile = process.env.FAKE_MOD_STATE;
+const saved = stateFile && fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : {};
+const state = saved.profiles ? saved : { active: "default", profiles: { default: {
+    tenant: process.env.FAKE_TENANT || null, token: process.env.FAKE_TENANT_TOKEN || null, lsts: [], ...saved } } };
+const saveState = () => stateFile && fs.writeFileSync(stateFile, JSON.stringify(state));
+const noProfiles = !!process.env.FAKE_NO_PROFILES;
+const inEffect = (!noProfiles && process.env.MODERNE_PROFILE) || state.active;
+if ((args[0] === "config" || args[0] === "publish") && !state.profiles[inEffect]) {
+    process.stderr.write(`MODERNE_PROFILE names the profile ${inEffect}. No profile has that name.\n`);
+    process.exit(1);
+}
+const profile = state.profiles[inEffect];
+
+// `mod publish <dir> --sync-csv <listing> --code-graph`: logs its arguments, the LST store it was given in
+// MOD_LSTS_ARTIFACTS_MAVEN_0_* and the profile in effect, then prints the summary mod prints, after FAKE_PUBLISH_MS
+// (default 300). FAKE_PUBLISH_FAIL=1 exits 1 with no summary.
 if (args[0] === "publish") {
     log(`publish ${JSON.stringify(args)} store=${JSON.stringify(process.env.MOD_LSTS_ARTIFACTS_MAVEN_0_URL ?? null)} ` +
-        `auth=${JSON.stringify(process.env.MOD_LSTS_ARTIFACTS_MAVEN_0_AUTHORIZATION ?? null)}`);
+        `auth=${JSON.stringify(process.env.MOD_LSTS_ARTIFACTS_MAVEN_0_AUTHORIZATION ?? null)} profile=${inEffect}`);
     setTimeout(() => {
         if (process.env.FAKE_PUBLISH_FAIL) {
             process.stderr.write("fake publish failed\n");
@@ -110,49 +129,68 @@ if (args[0] === "publish") {
     return;
 }
 
-// The CLI's settings, which the config commands below read and write: its tenant, its token and where it publishes
-// LSTs. They are kept in FAKE_MOD_STATE, a JSON file, when it is set. FAKE_TENANT and FAKE_TENANT_TOKEN are the
-// tenant and the token before any command changes them.
-const stateFile = process.env.FAKE_MOD_STATE;
-const state = { tenant: process.env.FAKE_TENANT || null, token: process.env.FAKE_TENANT_TOKEN || null, lsts: [],
-    ...(stateFile && fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : {}) };
-const saveState = () => stateFile && fs.writeFileSync(stateFile, JSON.stringify(state));
+// `mod config profiles list --json`, `create <name>` and `use <name>`, as mod has them. create and use log a line.
+if (args[0] === "config" && args[1] === "profiles") {
+    if (noProfiles) {
+        process.stderr.write("Unmatched argument at index 1: 'profiles'\n");
+        process.exit(2);
+    }
+    const [command, name] = args.slice(2);
+    if (command === "list") {
+        process.stdout.write(JSON.stringify(Object.entries(state.profiles).map(([n, p]) => ({ name: n, active: n === state.active,
+            inEffect: n === inEffect, tenant: p.tenant, app: null, loggedIn: !!p.token })), null, 2) + "\n");
+        process.exit(0);
+    }
+    if (command === "create" && !state.profiles[name]) {
+        log(`profiles create ${name}`);
+        state.profiles[name] = { tenant: null, token: null, lsts: [] };
+    } else if (command === "use" && state.profiles[name]) {
+        log(`profiles use ${name}`);
+        state.active = name;
+    } else {
+        process.stderr.write(`fake mod: config profiles ${args.slice(2).join(" ")} failed\n`);
+        process.exit(1);
+    }
+    saveState();
+    process.exit(0);
+}
 
 // `mod config moderne show` names the tenant. `mod config get tenant.authorization --reveal` prints the token.
 if (args[0] === "config" && args[1] === "moderne" && args[2] === "show") {
     log("config moderne show");
-    process.stdout.write(state.tenant ? `Moderne CLI is directed to ${state.tenant}\n` : "No tenant is configured.\n");
+    process.stdout.write(profile.tenant ? `Moderne CLI is directed to ${profile.tenant}\n` : "No tenant is configured.\n");
     process.exit(0);
 }
 if (args[0] === "config" && args[1] === "get" && args[2] === "tenant.authorization") {
     log("config get tenant.authorization");
-    if (!state.token) {
+    if (!profile.token) {
         process.exit(1);
     }
-    process.stdout.write(`Bearer ${state.token}\n`);
+    process.stdout.write(`Bearer ${profile.token}\n`);
     process.exit(0);
 }
 
 // `mod config moderne edit <url>` makes the URL the tenant, with no token, as mod does. `mod config lsts artifacts
-// maven add <url>` adds where LSTs go, and `show` lists them as mod does. Each change logs a configure line.
+// maven add <url>` adds where LSTs go, and `show` lists them as mod does. Each change logs a configure line that names
+// the profile.
 if (args[0] === "config" && args[1] === "moderne" && args[2] === "edit") {
-    log(`configure ${JSON.stringify(args)}`);
-    Object.assign(state, { tenant: args[3], token: null });
+    log(`configure ${JSON.stringify(args)} profile=${inEffect}`);
+    Object.assign(profile, { tenant: args[3], token: null });
     saveState();
     process.stdout.write(`Configuring tenant ${args[3]}\n`);
     process.exit(0);
 }
 if (args[0] === "config" && args[1] === "lsts" && args[2] === "artifacts" && args[3] === "maven") {
     if (args[4] === "add") {
-        log(`configure ${JSON.stringify(args)}`);
-        state.lsts = [...state.lsts.filter((url) => url !== args[5]), args[5]];
+        log(`configure ${JSON.stringify(args)} profile=${inEffect}`);
+        profile.lsts = [...profile.lsts.filter((url) => url !== args[5]), args[5]];
         saveState();
         process.stdout.write(`Configuring Maven artifact repository LST source ${args[5]}\n`);
         process.exit(0);
     }
     log("lsts show");
-    process.stdout.write("Retrieving the configured Maven artifact repository LST source\n" + (state.lsts.length
-        ? `Artifacts are published to:\n${state.lsts.map((url) => `  ${url}\n`).join("")}`
+    process.stdout.write("Retrieving the configured Maven artifact repository LST source\n" + (profile.lsts.length
+        ? `Artifacts are published to:\n${profile.lsts.map((url) => `  ${url}\n`).join("")}`
         : "There is no currently configured Maven artifact repository LST source.\n"));
     process.exit(0);
 }
@@ -161,10 +199,10 @@ if (args[0] === "config" && args[1] === "lsts" && args[2] === "artifacts" && arg
 // code to enter there. After FAKE_LOGIN_MS (default 0) the user has signed in, so it keeps the token FAKE_LOGIN_TOKEN
 // (default mat-fake-login) and exits 0. With FAKE_LOGIN_FAIL it prints mod's failure report for a code that
 // expired, and exits 255. FAKE_DEVICE_URL is the page (default https://login.acme.example/auth/realms/acme/device),
-// and FAKE_USER_CODE the code (default WDJB-MJHT). The configure line it logs names the tenant it signs in to.
+// and FAKE_USER_CODE the code (default WDJB-MJHT). The configure line it logs names the profile and its tenant.
 if (args[0] === "config" && args[1] === "moderne" && args[2] === "login") {
-    log(`configure ${JSON.stringify(args)} tenant=${state.tenant}`);
-    if (!state.tenant) {
+    log(`configure ${JSON.stringify(args)} profile=${inEffect} tenant=${profile.tenant}`);
+    if (!profile.tenant) {
         process.stderr.write("Moderne API configuration not found. The API must be configured before logging-in.\n");
         process.exit(255);
     }
@@ -177,7 +215,7 @@ if (args[0] === "config" && args[1] === "moderne" && args[2] === "login") {
                 "was completed\n\n* What went wrong:\nLogin failed\n\nMOD FAILED in (10m 1s)\n");
             process.exit(255);
         }
-        state.token = process.env.FAKE_LOGIN_TOKEN || "mat-fake-login";
+        profile.token = process.env.FAKE_LOGIN_TOKEN || "mat-fake-login";
         saveState();
         log("login made a token");
         process.stdout.write("\nLogin successful, the token is valid for 30d, until 2026-12-31T00:00:00Z\n\nLogging in to tenant\n");

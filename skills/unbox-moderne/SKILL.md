@@ -41,7 +41,9 @@ The tool returns once the user has given the token. Then the `moderne-unbox` can
 
 If the user picks Not now, a message says so. No build follows.
 
-If the `mod` on this machine is signed in to another Moderne, the canvas asks whether to switch it, and a message tells you so. Tell the user to answer it there.
+A `mod` with profiles keeps each Moderne in a profile of its own, so unboxing never repoints another Moderne's setup. It uses the profile that already has this Moderne. Else it uses an active profile that has no Moderne yet. Else it makes a profile named after this Moderne's host, such as `acme.moderne.io`. That profile becomes the active one. The message that says Moderne is up names it. Plain `mod` commands then reach this Moderne, so give the user the commands from the messages as they are.
+
+An older `mod` has no profiles. If it is signed in to another Moderne, the canvas asks whether to switch it. A message tells you so. Tell the user to answer it there.
 
 Tell the user about each step in a sentence of your own. The extension's messages start with `[Moderne]`, which only tells you they come from the extension and not from the user. Never write that tag to the user. Never print a token.
 
