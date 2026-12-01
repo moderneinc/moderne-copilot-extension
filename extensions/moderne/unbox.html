@@ -1,13 +1,13 @@
 <!doctype html>
 <!--
-  The moderne-unbox canvas: a Moderne coming up for this Copilot session. The Moderne M assembles as it
-  comes up, and the status below it says what is happening now. Where Copilot shows no dialogs, the page
+  The moderne-unbox canvas: a Moderne coming up for this Copilot session. The Moderne mark breathes while
+  the launch works, and the status below it says what is happening now. Where Copilot shows no dialogs, the page
   asks the user's questions itself, and the note above a question says what was wrong with the last answer.
   While the Moderne CLI signs in, it shows the code to enter and opens the sign-in page. Once Moderne is
   ready it says how to sign in to it. For a DX with an admin user, it copies the password.
-  unbox.mjs serves it beside assembling-m.js, the drawing, and four routes: status (GET), and answer, open
-  and sign-in (POST, from this page only). Its colours follow the Copilot app's surface and text, light or dark.
-  The M's six cells are Moderne's brand colours, with Deep Green for Digital Green on light surfaces.
+  unbox.mjs serves it and four routes: status (GET), and answer, open and sign-in (POST, from this page
+  only). Its colours follow the Copilot app's surface and text, light or dark. The mark is the design
+  system's (@moderneinc/design-system-logos 7.9.0, marks/moderne), the one the code graph canvas ends on.
 -->
 <html lang="en">
 <head>
@@ -25,27 +25,21 @@
     --u-error: #b42318;
     --u-action: #0d5cd9;
     --u-on-action: #ffffff;
-    --m-arc: #1d5937;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-color-mode="light"]):not([data-theme-tone="light"]) {
       --u-bg: #0d1117; --u-fg: #f1f0ea; --u-muted: #9c9ca8; --u-line: rgba(240, 240, 246, 0.16);
-      --u-error: #f97066; --u-action: #4d8eff; --u-on-action: #0d1117; --m-arc: #30f284;
+      --u-error: #f97066; --u-action: #4d8eff; --u-on-action: #0d1117;
     }
   }
   :root[data-color-mode="dark"], :root[data-theme-tone="dark"] {
     --u-bg: #0d1117; --u-fg: #f1f0ea; --u-muted: #9c9ca8; --u-line: rgba(240, 240, 246, 0.16);
-    --u-error: #f97066; --u-action: #4d8eff; --u-on-action: #0d1117; --m-arc: #30f284;
+    --u-error: #f97066; --u-action: #4d8eff; --u-on-action: #0d1117;
   }
   :root {
     --surface: var(--background-color-default, var(--u-bg));
     --text: var(--text-color-default, var(--u-fg));
     --muted: var(--text-color-muted, var(--u-muted));
-    --m-lower-left: #3e7bf6;
-    --m-wedge: #c7e84b;
-    --m-bottom-bar: #e6399b;
-    --m-middle-bar: #25d0c0;
-    --m-top-right: #9d5be8;
     --mono: "Geist Mono", var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   }
   * { box-sizing: border-box; }
@@ -64,22 +58,18 @@
     height: 100vh;
     --pad: 20px;
     --gap: 16px;
-    --cap: 480px;
-    /* Room for every status but a form, so the M keeps its size from one step to the next. */
+    --cap: 420px;
+    /* Room for every status but a form, so the mark stays put from one step to the next. */
     --reserve: 132px;
-    /* The canvas's side when no form shows, and the M's share of it (17.75 of assembling-m.js's 19.88 logo units). */
-    --side: min(var(--cap), 100vw - 2 * var(--pad), 100vh - 2 * var(--pad) - var(--gap) - var(--reserve));
-    --m-share: 0.893;
   }
-  /* The M is a square as wide as the pane allows, and gives up height to the status when the pane is short.
-     The auto margins centre the two when there is room to spare. */
-  canvas {
-    display: block; width: min(100%, var(--cap)); flex: 0 1 min(var(--cap), 100vw - 2 * var(--pad)); min-height: 0; margin-top: auto;
-    color: var(--text);
-  }
-  /* As wide as the M, so the text lines up with it. */
+  /* The auto margins centre the mark and the status when there is room to spare. */
+  .mark { flex: none; width: 112px; height: 112px; margin: auto 0 8px; fill: currentColor; transition: opacity 600ms ease; }
+  /* The mark breathes while the launch works, holds still when it asks or is ready, and dims when it fails. */
+  .mark.pulse { animation: breathe 2800ms ease-in-out infinite; }
+  .mark.dim { opacity: 0.35; }
+  @keyframes breathe { 50% { opacity: 0.55; } }
   .status {
-    flex: none; width: min(100%, max(300px, var(--side) * var(--m-share))); min-height: var(--reserve); margin-bottom: auto;
+    flex: none; width: min(100%, var(--cap)); min-height: var(--reserve); margin-bottom: auto;
     display: flex; flex-direction: column; gap: 12px;
   }
   h1 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em; }
@@ -112,7 +102,7 @@
 </style>
 </head>
 <body>
-<canvas id="m" role="img" aria-label="The Moderne M"></canvas>
+<svg id="mark" class="mark" role="img" aria-label="Moderne" viewBox="95.595 95.539 209 209"><path d="M298.324 99.057c-1.862-.773-4.116-.387-5.585 1.158l-88.186 88.258c-5.781-50.502-48.698-89.803-100.63-89.803-1.371 0-2.645.58-3.625 1.545-.98.966-1.47 2.221-1.47 3.67v192.834c0 .29 0 .483.098.773 0 .29.098.483.196.772v.193c0 .194.196.29.196.387.098.193.294.483.392.676s.294.386.49.579.392.386.588.483c.196.193.392.29.686.386.098 0 .294.193.392.29h.196c.588.193 1.175.386 1.763.386h192.343c2.842 0 5.095-2.317 5.095-5.118V103.788c0-2.028-1.274-3.959-3.135-4.731zm-7.153 17.091v78.795H212.49zm0 126.883h-85.932v-37.853h85.932zm-182.055 40.942v-78.795h78.682l-78.78 78.795zm0-174.874c46.151 2.607 83.189 39.687 85.835 85.844h-85.835zm85.932 103.322v78.794h-78.779zm10.191 78.794v-37.852h85.932v37.852z"/><path d="M296.364 304.54h-192.44q-1.47 0-2.94-.58l-1.078-.483s-.588-.289-.882-.579l-.783-.676s-.686-.676-.98-1.062c-.196-.29-.49-.676-.686-1.062l-.588-1.449s-.098-.386-.196-.676c-.098-.579-.196-.965-.196-1.255V103.787c0-2.125.882-4.249 2.352-5.794 1.665-1.545 3.821-2.414 5.977-2.414 50.951 0 94.064 36.597 102.785 86.23l83.776-83.816c2.352-2.414 5.879-3.09 9.015-1.835a8.265 8.265 0 0 1 5.095 7.629v192.545c0 4.538-3.723 8.208-8.231 8.208m-192.44-202.781c-.49 0-.98.193-1.372.579q-.588.58-.588 1.449l.196 193.317-1.764 2.801 2.058-1.932.196-.193.686.386h193.028c1.078.097 1.96-.772 1.96-1.931V103.787c0-.869-.49-1.545-1.274-1.932-.784-.289-1.567-.096-2.155.387l-92.791 92.893-.784-6.47c-5.585-49.537-47.522-86.906-97.396-86.906m190.383 192.545h-92.203v-44.032h92.203zm-85.932-6.18h79.661v-31.672h-79.661zm-10.191 6.18h-89.361l89.361-89.417zm-74.369-6.18h68.098v-68.076zm-17.834 3.38v-89.417h89.362zm6.271-83.237v68.173l68.099-68.173zm182.055 37.852h-92.203v-44.032h92.203zm-85.932-6.18h79.661v-31.672h-79.661zm85.932-41.908h-89.362l89.362-89.416zm-74.272-6.18h68.099v-68.172zm-114.054 6.18v-92.216l3.332.193c47.914 2.703 86.128 40.845 88.773 88.74l.196 3.283zm6.271-6.18h79.269c-3.919-42.197-37.233-75.511-79.269-79.47z"/></svg>
 <div class="status">
   <div aria-live="polite"><h1 id="headline">Moderne</h1></div>
   <p id="detail" class="detail"></p>
@@ -139,26 +129,24 @@
     <p class="signin" id="signin">Sign in with the account Moderne gave you.</p>
   </div>
 </div>
-<script src="assembling-m.js"></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
-const m = AssemblingM.create($("m"));
 const READ_MS = 2_000;
-// The M's phase for the launch's. A question or a sign-in holds the tiles turning, and a failure stops and dims them.
-const PHASES = { waiting: "discovering", asking: "discovering", "signing-in": "discovering", finding: "discovering",
-  starting: "building", ready: "finished", failed: "stopped" };
+// The phases in which the launch is at work, so the mark breathes.
+const WORKING = ["finding", "starting", "signing-in"];
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 let shownQuestion = null;
 let password = null;
 
 function show(status) {
   const progress = Math.max(0, Math.min(1, status.progress ?? 0));
-  m.set({ phase: PHASES[status.phase] ?? "building", progress });
+  $("mark").classList.toggle("pulse", WORKING.includes(status.phase) && !reducedMotion.matches);
+  $("mark").classList.toggle("dim", status.phase === "failed");
   $("headline").textContent = status.headline ?? "Moderne";
   $("detail").textContent = status.detail ?? "";
   $("fill").style.transform = `scaleX(${progress})`;
   $("track").hidden = ["asking", "signing-in", "ready"].includes(status.phase);
-  $("m").setAttribute("aria-label", `The Moderne M, ${Math.round(progress * 100)}% assembled`);
   $("note").hidden = !status.message;
   $("note").textContent = status.message ?? "";
   showQuestion(status.question ?? null);
@@ -287,10 +275,6 @@ async function read() {
   timer = setTimeout(read, READ_MS);
 }
 read();
-
-// The Copilot app marks its theme on the root element, and WebKit can run this before late stylesheets apply.
-new MutationObserver(() => m.refreshTheme()).observe(document.documentElement, { attributes: true });
-addEventListener("load", () => m.refreshTheme());
 </script>
 </body>
 </html>

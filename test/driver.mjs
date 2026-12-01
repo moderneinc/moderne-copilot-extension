@@ -9,6 +9,7 @@ import { createServer, request } from "node:http";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync, symlinkSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { createContext, runInContext } from "node:vm";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SRC = join(HERE, "..", "extensions", "moderne");
@@ -1407,6 +1408,8 @@ scenarios.unbox = async function () {
     const html = (await get(page)).body;
     check("unbox: the page has a place for the code and the button", html.includes('id="code"') &&
         html.includes(">Open the sign-in page</button>"));
+    check("unbox: the page shows the Moderne mark, named Moderne for screen readers, with no progress in it",
+        /<svg id="mark" class="mark" role="img" aria-label="Moderne"/.test(html) && !html.includes("assembled"));
     const add = await untilAsked(page, "add");
     check("unbox: once the CLI is signed in, the canvas asks whether to add another organization, saying what the store has",
         add?.question?.text === `This Moderne already has LSTs for ${STORED_SAYS}.` &&
@@ -1473,6 +1476,48 @@ scenarios.unbox = async function () {
     await run.exited;
     dx.server.close();
     cgp.server.close();
+};
+
+// unbox.html's script, run against a stand-in for the few DOM calls it makes. It answers the page's show() and the mark.
+function unboxPageScript({ reducedMotion }) {
+    const script = readFileSync(join(SRC, "unbox.html"), "utf8").match(/<script>([\s\S]*?)<\/script>/)[1];
+    const element = () => {
+        const classes = new Set();
+        return {
+            classes, style: {}, dataset: {},
+            classList: { toggle: (name, on) => (on ? classes.add(name) : classes.delete(name), on) },
+            setAttribute() {}, addEventListener() {}, replaceChildren() {}, append() {}, focus() {},
+            querySelector: () => null, querySelectorAll: () => [],
+        };
+    };
+    const elements = new Map();
+    const document = {
+        getElementById: (id) => elements.get(id) ?? elements.set(id, element()).get(id),
+        querySelectorAll: () => [], createElement: element,
+    };
+    const context = createContext({ document, matchMedia: () => ({ matches: reducedMotion }),
+        fetch: () => new Promise(() => {}), setTimeout: () => 0, clearTimeout() {}, addEventListener() {} });
+    runInContext(script, context);
+    return { show: context.show, mark: document.getElementById("mark") };
+}
+
+// The mark breathes while the launch works. It holds still while the page asks or once Moderne is ready, and dims on a
+// failure. With reduced motion it never breathes.
+scenarios.unboxMark = async function () {
+    const phases = ["waiting", "finding", "starting", "signing-in", "asking", "ready", "failed"];
+    const classesBy = (reducedMotion) => {
+        const { show, mark } = unboxPageScript({ reducedMotion });
+        return Object.fromEntries(phases.map((phase) => {
+            show({ phase, headline: phase, detail: "acme.moderne.io", progress: 0.5 });
+            return [phase, [...mark.classes].join(" ")];
+        }));
+    };
+    const moving = classesBy(false);
+    check("unbox mark: it pulses while finding, starting or signing in, and holds still asking, ready or failed, dimmed on a failure",
+        sameJson(moving, { waiting: "", finding: "pulse", starting: "pulse", "signing-in": "pulse", asking: "", ready: "",
+            failed: "dim" }), moving);
+    const reduced = classesBy(true);
+    check("unbox mark: with reduced motion it never pulses", Object.values(reduced).every((c) => !c.includes("pulse")), reduced);
 };
 
 // With no dialogs, the canvas asks for the token. Then, once the CLI is signed in, it asks which organization to build,
@@ -1754,7 +1799,7 @@ scenarios.unboxStarting = async function () {
         CALL_TOOL: JSON.stringify([{}]),
     });
     const page = await unboxPage(dir);
-    // Each headline the canvas showed until the build started, with its phase and how much of the M was assembled. The
+    // Each headline the canvas showed until the build started, with its phase and how far its bar was filled. The
     // question is answered as it comes.
     const seen = [];
     let question = null;
@@ -1772,7 +1817,7 @@ scenarios.unboxStarting = async function () {
     const machine = seen.findIndex((s) => s.headline === "Starting its machine");
     const naming = seen.findIndex((s) => s.headline === `Naming it ${host}`);
     const certificate = seen.findIndex((s) => s.headline === "Getting its certificate");
-    check("unbox, starting: the canvas follows CGP's steps, and the M assembles as each finishes", machine >= 0 &&
+    check("unbox, starting: the canvas follows CGP's steps, and its bar fills as each finishes", machine >= 0 &&
         naming > machine && certificate > naming && [machine, naming, certificate].every((i) => seen[i].phase === "starting") &&
         seen[machine].progress < seen[naming].progress && seen[naming].progress < seen[certificate].progress, seen);
     check("unbox, starting: POST starts the DX, with a 202, and GET follows it", cgp.calls[0]?.method === "POST" &&
