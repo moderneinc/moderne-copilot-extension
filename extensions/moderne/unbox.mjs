@@ -115,22 +115,19 @@ export function unbox(getSession) {
             progress: progressOf(record) };
     }
 
-    // How much of the M is assembled: the steps done, and some of the one under way, which eases toward its end.
+    // How much of the M is assembled: each step done, in whatever order CGP finished them. The step the headline
+    // shows, the first one not done, adds some more, which eases toward its end.
     function progressOf(record) {
         if (!record) {
             return 0;
         }
-        let progress = 0;
-        for (const step of STEPS) {
-            const state = record.steps?.[step.id];
-            if (state?.state === "DONE") {
-                progress += step.weight;
-                continue;
-            }
-            const since = Date.parse(state?.since ?? record.startedAt);
+        const done = (step) => record.steps?.[step.id]?.state === "DONE";
+        let progress = STEPS.filter(done).reduce((sum, step) => sum + step.weight, 0);
+        const current = STEPS.find((step) => !done(step));
+        if (current) {
+            const since = Date.parse(record.steps?.[current.id]?.since ?? record.startedAt);
             const elapsed = Number.isFinite(since) ? (Date.now() - since) / 1000 : 0;
-            progress += step.weight * 0.9 * (1 - Math.exp(-elapsed / step.expected));
-            break;
+            progress += current.weight * 0.9 * (1 - Math.exp(-elapsed / current.expected));
         }
         return Math.min(0.99, progress);
     }

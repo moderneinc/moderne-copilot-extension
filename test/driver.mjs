@@ -1728,6 +1728,39 @@ scenarios.unboxStarting = async function () {
     cgp.server.close();
 };
 
+// A DX behind a load balancer: CGP gets its certificate and its name before its machine serves. CGP holds it there so
+// the canvas can be read. The canvas still says it is starting the machine. The M counts the two steps done.
+scenarios.unboxMachineLast = async function () {
+    const dir = prepare("unbox-machine-last");
+    const dx = await fakeDx(join(dir, "installed.txt"));
+    const steps = [{ id: "certificate", state: "DONE" }, { id: "name", state: "DONE" }, { id: "machine", state: "RUNNING" }];
+    const cgp = await fakeCgp(dx.url, { answer: (call) => ({ status: call.method === "POST" ? 202 : 200,
+        body: { name: "acme", url: dx.url, api: dx.url, state: "STARTING", steps, signIn: "github" } }) });
+    const run = startExt(dir, {
+        MODERNE_DX_CGP_URL: cgp.url,
+        MODERNE_UNBOX_READ_MS: "100",
+        ELICIT: JSON.stringify([
+            { action: "accept", content: { token: CGP_TOKEN } },
+            { action: "accept", content: { organization: "spring-petclinic", choice: "build" } },
+        ]),
+        CALL_TOOL_NAME: "moderne_unbox",
+        CALL_TOOL: JSON.stringify([{}]),
+    });
+    await until(() => tools(dir).length === 1 && rpcOpens(dir, "moderne-unbox").length >= 1, 15_000);
+    const page = rpcOpens(dir, "moderne-unbox")[0].result.url;
+    let status = null;
+    for (const end = Date.now() + 10_000; Date.now() < end && status?.phase !== "starting"; await sleep(100)) {
+        status = await statusAt(page);
+    }
+    // 0.2 and 0.07 are the weights of the certificate's step and the name's.
+    check("unbox, machine last: the canvas says it is starting the machine, and the M counts the certificate and the name",
+        status?.headline === "Starting its machine" && status.progress >= 0.2 + 0.07, status);
+    run.child.kill("SIGTERM");
+    await run.exited;
+    dx.server.close();
+    cgp.server.close();
+};
+
 // DX doesn't answer within the few seconds the tool waits, so the question can't say what the store has.
 scenarios.unboxSlow = async function () {
     const dir = prepare("unbox-slow");
