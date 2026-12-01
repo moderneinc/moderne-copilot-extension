@@ -3,9 +3,10 @@
   The moderne-unbox canvas: a Moderne coming up for this Copilot session. The Moderne M assembles as it
   comes up, and the status below it says what is happening now. Where Copilot shows no dialogs, the page
   asks the user's questions itself, and the note above a question says what was wrong with the last answer.
-  Once Moderne is ready it says how to sign in to it. For a DX with an admin user, it copies the password.
-  unbox.mjs serves it beside assembling-m.js, the drawing, and three routes: status (GET), and answer and
-  open (POST, from this page only). Its colours follow the Copilot app's surface and text, light or dark.
+  While the Moderne CLI signs in, it shows the code to enter and opens the sign-in page. Once Moderne is
+  ready it says how to sign in to it. For a DX with an admin user, it copies the password.
+  unbox.mjs serves it beside assembling-m.js, the drawing, and four routes: status (GET), and answer, open
+  and sign-in (POST, from this page only). Its colours follow the Copilot app's surface and text, light or dark.
   The M's six cells are Moderne's brand colours, with Deep Green for Digital Green on light surfaces.
 -->
 <html lang="en">
@@ -105,8 +106,9 @@
   }
   button.primary { background: var(--u-action); border-color: var(--u-action); color: var(--u-on-action); }
   button.quiet { border-color: transparent; color: var(--muted); padding-left: 0; padding-right: 0; }
-  #ready { display: flex; flex-direction: column; gap: 8px; }
+  #ready, #signing { display: flex; flex-direction: column; gap: 8px; }
   .signin { margin: 0; color: var(--muted); font-size: 12px; line-height: 16px; }
+  .code { margin: 0; font-family: var(--mono); font-size: 24px; line-height: 32px; letter-spacing: 0.08em; user-select: all; }
 </style>
 </head>
 <body>
@@ -121,10 +123,18 @@
     <div id="fields"></div>
     <div class="row" id="choices"></div>
   </form>
+  <div id="signing" hidden>
+    <p class="code" id="code"></p>
+    <div class="row">
+      <button type="button" class="primary" id="sign-in">Open the sign-in page</button>
+      <button type="button" class="quiet copy" hidden>Copy the password</button>
+    </div>
+    <p class="signin">Enter the code there.</p>
+  </div>
   <div id="ready" hidden>
     <div class="row">
       <button type="button" class="primary" id="open">Open Moderne</button>
-      <button type="button" class="quiet" id="copy" hidden>Copy the password</button>
+      <button type="button" class="quiet copy" id="copy" hidden>Copy the password</button>
     </div>
     <p class="signin" id="signin">Sign in with the account Moderne gave you.</p>
   </div>
@@ -135,8 +145,9 @@
 const $ = (id) => document.getElementById(id);
 const m = AssemblingM.create($("m"));
 const READ_MS = 2_000;
-// The M's phase for the launch's. A question holds the tiles turning, and a failure stops and dims them.
-const PHASES = { waiting: "discovering", asking: "discovering", finding: "discovering", starting: "building", ready: "finished", failed: "stopped" };
+// The M's phase for the launch's. A question or a sign-in holds the tiles turning, and a failure stops and dims them.
+const PHASES = { waiting: "discovering", asking: "discovering", "signing-in": "discovering", finding: "discovering",
+  starting: "building", ready: "finished", failed: "stopped" };
 let shownQuestion = null;
 let password = null;
 
@@ -146,17 +157,21 @@ function show(status) {
   $("headline").textContent = status.headline ?? "Moderne";
   $("detail").textContent = status.detail ?? "";
   $("fill").style.transform = `scaleX(${progress})`;
-  $("track").hidden = status.phase === "asking" || status.phase === "ready";
+  $("track").hidden = ["asking", "signing-in", "ready"].includes(status.phase);
   $("m").setAttribute("aria-label", `The Moderne M, ${Math.round(progress * 100)}% assembled`);
   $("note").hidden = !status.message;
   $("note").textContent = status.message ?? "";
   showQuestion(status.question ?? null);
+  $("signing").hidden = status.phase !== "signing-in";
+  $("code").textContent = status.phase === "signing-in" ? status.code ?? "" : "";
   $("ready").hidden = status.phase !== "ready";
+  if (status.phase === "signing-in" || status.phase === "ready") {
+    password = status.admin?.password ?? null;
+    document.querySelectorAll(".copy").forEach((button) => (button.hidden = !password));
+  }
   if (status.phase === "ready") {
     // People sign in to a DX the Code Genome Project starts now with GitHub. One it started before has an admin user.
     // Others sign in as Moderne set them up.
-    password = status.admin?.password ?? null;
-    $("copy").hidden = !password;
     $("signin").textContent = status.signIn === "github" ? "Sign in with GitHub."
       : status.admin ? `Sign in as ${status.admin.name}.` : "Sign in with the account Moderne gave you.";
   }
@@ -222,6 +237,7 @@ async function send(question, choice) {
 }
 
 $("open").addEventListener("click", () => fetch("open", { method: "POST" }).catch(() => {}));
+$("sign-in").addEventListener("click", () => fetch("sign-in", { method: "POST" }).catch(() => {}));
 
 // The clipboard, or, where WebKit keeps it from the page, a selected field and the copy command.
 async function copyText(text) {
@@ -244,12 +260,12 @@ async function copyText(text) {
     }
   }
 }
-$("copy").addEventListener("click", async () => {
+document.querySelectorAll(".copy").forEach((button) => button.addEventListener("click", async () => {
   if (password) {
-    $("copy").textContent = (await copyText(password)) ? "Copied" : "Couldn't copy it";
-    setTimeout(() => ($("copy").textContent = "Copy the password"), 2_000);
+    button.textContent = (await copyText(password)) ? "Copied" : "Couldn't copy it";
+    setTimeout(() => (button.textContent = "Copy the password"), 2_000);
   }
-});
+}));
 
 // Reads on a timer rather than on animation frames: WebKit gives a page it thinks is hidden no frames,
 // and what the page says must not wait for them.
