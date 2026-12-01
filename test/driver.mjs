@@ -1837,7 +1837,7 @@ scenarios.unboxAgain = async function () {
         CALL_TOOL_NAME: "moderne_unbox",
         CALL_TOOL: JSON.stringify([{ organization: "spring-petclinic" }, {}]),
     });
-    await until(() => tools(dir).length === 2, 20_000);
+    await until(() => tools(dir).length === 2 && fakePublishes(dir).length === 1, 20_000);
     const [first, second] = tools(dir);
     const asked = elicitations(dir);
     check("unbox again: no token is asked, only which organization to add", asked.length === 1 &&
@@ -1900,7 +1900,9 @@ scenarios.unboxAgainInCanvas = async function () {
         again?.message === "\"spring petclinic\" is not the name of a GitHub organization." &&
         again.question.fields[0].value === "spring petclinic", again);
     await post(page + "answer", { id: "add-2", values: { organization: "spring-petclinic" }, choice: "add" }, { origin });
-    await until(() => sends(dir).some((s) => s.options.prompt.includes("build of spring-petclinic started")), 10_000);
+    // The agent hears of the build once mod has started, which on Windows can be before mod logs it.
+    await until(() => sends(dir).some((s) => s.options.prompt.includes("build of spring-petclinic started")) &&
+        fakePublishes(dir).length === 1, 10_000);
     check("unbox again in the canvas: then the organization builds, and the agent hears of it",
         fakePublishes(dir)[0]?.args?.[3] === "github://github.com/spring-petclinic", fakePublishes(dir));
     await until(() => sends(dir).some((s) => s.options.prompt.includes("finished")), 10_000);
