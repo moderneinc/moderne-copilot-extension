@@ -1334,6 +1334,10 @@ function fakeBrowser(dir, opened) {
     return browser;
 }
 
+// The address the fake BROWSER wrote, once it has written it. cmd.exe hands a .cmd an address with & in it quoted, so the
+// quotes are left out.
+const openedUrl = (opened) => (existsSync(opened) ? readFileSync(opened, "utf8").trim().replace(/^"(.*)"$/, "$1") : "");
+
 // Reads the canvas's status until it asks the question `id`.
 async function untilAsked(page, id, ms = 20_000) {
     return untilStatus(page, (status) => status?.question?.id === id, ms);
@@ -1394,8 +1398,8 @@ scenarios.unbox = async function () {
         s.options.prompt.includes(`needs the user to sign in to ${host}`) &&
         s.options.prompt.includes("sign in as admin, with the password the canvas copies")), sends(dir).map((s) => s.options.prompt));
     check("unbox: the canvas's button opens the sign-in page that mod printed",
-        (await post(page + "sign-in", undefined, { origin })).status === 204 && await until(() => existsSync(opened)) &&
-        readFileSync(opened, "utf8").trim() === DEVICE_URL, existsSync(opened) && readFileSync(opened, "utf8"));
+        (await post(page + "sign-in", undefined, { origin })).status === 204 && await until(() => openedUrl(opened)) &&
+        openedUrl(opened) === DEVICE_URL, openedUrl(opened));
     const html = (await get(page)).body;
     check("unbox: the page has a place for the code and the button", html.includes('id="code"') &&
         html.includes(">Open the sign-in page</button>"));
@@ -2409,8 +2413,8 @@ scenarios.unboxAddressNewProfile = async function () {
     check("unbox, address: the canvas says to sign in with the browser, with no code", signing?.headline === "Sign in with your browser" &&
         signing.code === null, signing);
     check("unbox, address: its button opens the page mod printed", (await post(page + "sign-in", undefined,
-        { origin: new URL(page).origin })).status === 204 && await until(() => existsSync(opened)) &&
-        readFileSync(opened, "utf8").trim() === signInUrl, existsSync(opened) && readFileSync(opened, "utf8"));
+        { origin: new URL(page).origin })).status === 204 && await until(() => openedUrl(opened)) &&
+        openedUrl(opened) === signInUrl, openedUrl(opened));
     check("unbox, address: the agent hears a browser window opens for the sign-in", sends(dir).some((s) =>
         s.options.prompt.includes("A browser window opens for it.")), sends(dir).map((s) => s.options.prompt));
     await untilAsked(page, "organization");
