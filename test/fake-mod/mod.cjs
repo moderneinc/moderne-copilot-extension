@@ -20,6 +20,25 @@ const LOG = process.env.FAKE_MOD_LOG || path.join(__dirname, "fake-mod.log");
 const log = (m) => fs.appendFileSync(LOG, `${new Date().toISOString()} pid=${process.pid} ${m}\n`);
 const args = process.argv.slice(2);
 
+// The CLI's settings, which the config commands below read and write. Each profile has a tenant, a token and where it
+// publishes LSTs, and one profile is active. They are kept in FAKE_MOD_STATE, a JSON file, when it is set. A file with
+// only { tenant, token, lsts } is the default profile alone. FAKE_TENANT and FAKE_TENANT_TOKEN are the default
+// profile's tenant and token before any command changes them. MODERNE_PROFILE picks the profile in effect, as mod
+// does. With FAKE_NO_PROFILES it plays a mod from before profiles: it has only the default profile, ignores
+// MODERNE_PROFILE and doesn't know `mod config profiles`.
+const stateFile = process.env.FAKE_MOD_STATE;
+const saved = stateFile && fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : {};
+const state = saved.profiles ? saved : { active: "default", profiles: { default: {
+    tenant: process.env.FAKE_TENANT || null, token: process.env.FAKE_TENANT_TOKEN || null, lsts: [], ...saved } } };
+const saveState = () => stateFile && fs.writeFileSync(stateFile, JSON.stringify(state));
+const noProfiles = !!process.env.FAKE_NO_PROFILES;
+const inEffect = (!noProfiles && process.env.MODERNE_PROFILE) || state.active;
+if (["config", "publish", "login", "graphql"].includes(args[0]) && !state.profiles[inEffect]) {
+    process.stderr.write(`MODERNE_PROFILE names the profile ${inEffect}. No profile has that name.\n`);
+    process.exit(1);
+}
+const profile = state.profiles[inEffect];
+
 // `mod graphql -f name=value ... -`: answers from FAKE_GRAPHQL_DIR/<id>.json (the changeset query),
 // FAKE_GRAPHQL_DIR/pulls-<commit>.json, or FAKE_GRAPHQL_DIR/board-<id>-<after, or first>.json (a board's
 // page), after FAKE_GRAPHQL_DELAY_MS. FAKE_GRAPHQL_FAIL=1 answers with an error.
@@ -34,6 +53,9 @@ if (args[0] === "graphql") {
     let query = "";
     process.stdin.on("data", (d) => (query += d));
     process.stdin.on("end", () => {
+        if (query.includes("currentUser")) {
+            return currentUser();
+        }
         const kind = query.includes("ModernePullRequests") ? "pulls" : query.includes("ModerneChangeset") ? "changeset"
             : query.includes("ModerneBoard") ? "board" : "other";
         log(`graphql begin ${kind} ${JSON.stringify(vars)}`);
@@ -91,25 +113,6 @@ if (args[0] === "agent" && args[1] === "close") {
     }, Number(process.env.FAKE_CLOSE_DELAY_MS || 200));
     return;
 }
-
-// The CLI's settings, which the config commands below read and write. Each profile has a tenant, a token and where it
-// publishes LSTs, and one profile is active. They are kept in FAKE_MOD_STATE, a JSON file, when it is set. A file with
-// only { tenant, token, lsts } is the default profile alone. FAKE_TENANT and FAKE_TENANT_TOKEN are the default
-// profile's tenant and token before any command changes them. MODERNE_PROFILE picks the profile in effect, as mod
-// does. With FAKE_NO_PROFILES it plays a mod from before profiles: it has only the default profile, ignores
-// MODERNE_PROFILE and doesn't know `mod config profiles`.
-const stateFile = process.env.FAKE_MOD_STATE;
-const saved = stateFile && fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : {};
-const state = saved.profiles ? saved : { active: "default", profiles: { default: {
-    tenant: process.env.FAKE_TENANT || null, token: process.env.FAKE_TENANT_TOKEN || null, lsts: [], ...saved } } };
-const saveState = () => stateFile && fs.writeFileSync(stateFile, JSON.stringify(state));
-const noProfiles = !!process.env.FAKE_NO_PROFILES;
-const inEffect = (!noProfiles && process.env.MODERNE_PROFILE) || state.active;
-if ((args[0] === "config" || args[0] === "publish") && !state.profiles[inEffect]) {
-    process.stderr.write(`MODERNE_PROFILE names the profile ${inEffect}. No profile has that name.\n`);
-    process.exit(1);
-}
-const profile = state.profiles[inEffect];
 
 // `mod publish <dir> --sync-csv <listing> --code-graph`: logs its arguments, the LST store it was given in
 // MOD_LSTS_ARTIFACTS_MAVEN_0_* and the profile in effect, then prints the summary mod prints, after FAKE_PUBLISH_MS
@@ -195,20 +198,33 @@ if (args[0] === "config" && args[1] === "lsts" && args[2] === "artifacts" && arg
     process.exit(0);
 }
 
-// `mod config moderne login -y --device-code`, as mod runs it with no terminal: it prints the page to open and the
-// code to enter there. After FAKE_LOGIN_MS (default 0) the user has signed in, so it keeps the token FAKE_LOGIN_TOKEN
-// (default mat-fake-login) and exits 0. With FAKE_LOGIN_FAIL it prints mod's failure report for a code that
-// expired, and exits 255. FAKE_DEVICE_URL is the page (default https://login.acme.example/auth/realms/acme/device),
-// and FAKE_USER_CODE the code (default WDJB-MJHT). The configure line it logs names the profile and its tenant.
-if (args[0] === "config" && args[1] === "moderne" && args[2] === "login") {
+// `mod login -y`, as mod runs it with no terminal, alone or with --device-code. With FAKE_BROWSER_LOGIN it plays a mod
+// that opens the sign-in page in the browser itself and prints "Sign in at: <url>", FAKE_SIGN_IN_URL. Without it, it
+// plays a mod from before that, which refuses at once for want of a terminal and logs no configure line. With
+// --device-code it prints the page to open and the code to enter there: FAKE_DEVICE_URL (default
+// https://login.acme.example/auth/realms/acme/device) and FAKE_USER_CODE (default WDJB-MJHT). After FAKE_LOGIN_MS
+// (default 0) the user has signed in, so it keeps the token FAKE_LOGIN_TOKEN (default mat-fake-login) and exits 0. With
+// FAKE_LOGIN_FAIL it prints mod's failure report for a code that expired, and exits 255. The configure line it logs
+// names the profile and its tenant. `mod config moderne login` is the same command.
+const logsIn = args[0] === "login" || (args[0] === "config" && args[1] === "moderne" && args[2] === "login");
+if (logsIn) {
+    const deviceCode = args.includes("--device-code");
+    if (!deviceCode && !process.env.FAKE_BROWSER_LOGIN) {
+        log("login refused, no terminal");
+        process.stderr.write("\nFAILURE: mod failed with an exception\n\n* What went wrong:\nThere is no terminal on which to " +
+            "complete the browser-based login flow.\n\nMOD FAILED in (1s)\n");
+        process.exit(255);
+    }
     log(`configure ${JSON.stringify(args)} profile=${inEffect} tenant=${profile.tenant}`);
     if (!profile.tenant) {
         process.stderr.write("Moderne API configuration not found. The API must be configured before logging-in.\n");
         process.exit(255);
     }
-    process.stdout.write("Open the following URL in a browser on any device:\n" +
-        `  ${process.env.FAKE_DEVICE_URL || "https://login.acme.example/auth/realms/acme/device"}\n` +
-        `and enter the code: ${process.env.FAKE_USER_CODE || "WDJB-MJHT"}\n\nWaiting for authorization. The code expires in 10m.\n`);
+    process.stdout.write(deviceCode
+        ? "Open the following URL in a browser on any device:\n" +
+          `  ${process.env.FAKE_DEVICE_URL || "https://login.acme.example/auth/realms/acme/device"}\n` +
+          `and enter the code: ${process.env.FAKE_USER_CODE || "WDJB-MJHT"}\n\nWaiting for authorization. The code expires in 10m.\n`
+        : `Sign in at: ${process.env.FAKE_SIGN_IN_URL || "https://login.acme.example/auth/realms/acme/protocol/openid-connect/auth?client_id=moderne-cli&state=x"}\n`);
     setTimeout(() => {
         if (process.env.FAKE_LOGIN_FAIL) {
             process.stderr.write("\nFAILURE: mod failed with an exception\n\n* Cause:\nThe code expired before the authorization " +
@@ -222,6 +238,31 @@ if (args[0] === "config" && args[1] === "moderne" && args[2] === "login") {
         process.exit(0);
     }, Number(process.env.FAKE_LOGIN_MS || 0));
     return;
+}
+
+// `mod graphql` with `currentUser`, as the extension checks a sign-in where there is no store: it asks the tenant's
+// /graphql with the profile's token, and fails as mod does when the tenant refuses it.
+async function currentUser() {
+    log(`graphql currentUser profile=${inEffect}`);
+    if (!profile.tenant) {
+        process.stderr.write("Moderne API configuration not found.\n");
+        process.exit(255);
+    }
+    let response;
+    try {
+        response = await fetch(`${profile.tenant}/graphql`, { method: "POST", body: JSON.stringify({ query: "{ currentUser { email } }" }),
+            headers: { "Content-Type": "application/json", ...(profile.token ? { Authorization: `Bearer ${profile.token}` } : {}) } });
+    } catch (e) {
+        process.stderr.write(`Unable to reach ${profile.tenant}: ${e.message}\n`);
+        process.exit(255);
+    }
+    if (response.status === 401) {
+        process.stderr.write(profile.token ? `${profile.tenant} did not accept the token this CLI holds\n`
+            : `Not logged in to ${profile.tenant}, which answered that it needs a token\n`);
+        process.exit(255);
+    }
+    process.stdout.write(`${await response.text()}\n`);
+    process.exit(response.ok ? 0 : 255);
 }
 
 log(`start ${JSON.stringify(args)} ppid=${process.ppid}`);

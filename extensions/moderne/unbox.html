@@ -129,7 +129,7 @@
       <button type="button" class="primary" id="sign-in">Open the sign-in page</button>
       <button type="button" class="quiet copy" hidden>Copy the password</button>
     </div>
-    <p class="signin">Enter the code there.</p>
+    <p class="signin" id="code-hint">Enter the code there.</p>
   </div>
   <div id="ready" hidden>
     <div class="row">
@@ -163,7 +163,9 @@ function show(status) {
   $("note").textContent = status.message ?? "";
   showQuestion(status.question ?? null);
   $("signing").hidden = status.phase !== "signing-in";
+  // A browser sign-in has no code to enter.
   $("code").textContent = status.phase === "signing-in" ? status.code ?? "" : "";
+  $("code").hidden = $("code-hint").hidden = !status.code;
   $("ready").hidden = status.phase !== "ready";
   if (status.phase === "signing-in" || status.phase === "ready") {
     password = status.admin?.password ?? null;
@@ -174,6 +176,8 @@ function show(status) {
     // Others sign in as Moderne set them up.
     $("signin").textContent = status.signIn === "github" ? "Sign in with GitHub."
       : status.admin ? `Sign in as ${status.admin.name}.` : "Sign in with the account Moderne gave you.";
+    // The user of a Moderne they gave the address of knows how they sign in to it.
+    $("signin").hidden = status.via === "address";
   }
 }
 

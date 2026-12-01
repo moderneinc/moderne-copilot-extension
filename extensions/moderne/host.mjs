@@ -69,11 +69,11 @@ export function kill(child) {
 
 // A web page in the user's browser: the program in BROWSER when it is set, as other tools do, else the system's own.
 // Node runs a .cmd or .bat on Windows only through cmd.exe, so such a BROWSER runs as one line there, as spawnMod
-// runs mod.cmd.
+// runs mod.cmd. Windows' own opener is rundll32, since cmd.exe would read the & of a sign-in page's query as a command.
 export function openInBrowser(url) {
     const [command, args] = process.env.BROWSER ? [process.env.BROWSER, [url]]
         : process.platform === "darwin" ? ["open", [url]]
-            : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]]
+            : process.platform === "win32" ? ["rundll32", ["url.dll,FileProtocolHandler", url]]
                 : ["xdg-open", [url]];
     const options = { stdio: "ignore", detached: true, windowsHide: true };
     try {
