@@ -35,7 +35,6 @@ import { createCanvas } from "@github/copilot-sdk/extension";
 import { cliHome, findMod, kill, log, openInBrowser, spawnMod } from "./host.mjs";
 
 const PAGE = new URL("./unbox.html", import.meta.url);
-const DRAWING = new URL("./assembling-m.js", import.meta.url);
 const CANVAS_ID = "moderne-unbox";
 const CODE_GRAPH_CANVAS_ID = "moderne-code-graph";
 const READ_MS = Number(process.env.MODERNE_UNBOX_READ_MS) || 3_000; // the harness reads faster
@@ -55,7 +54,7 @@ const TOKEN = /^\S{8,512}$/;
 const REPOS_CSV = "lst/publish/io/moderne/organization/sources/repos/1.0.0/repos-1.0.0.csv";
 
 // What the user sees while the DX comes up, in order. CGP reports the first three. The weights say how much of
-// the M each step assembles, and `expected` how long it usually takes, in seconds, so the M keeps moving. A
+// the progress bar each step fills, and `expected` how long it usually takes, in seconds, so the bar keeps moving. A
 // headline gets the DX's host and the step's own record.
 const STEPS = [
     { id: "machine", headline: () => "Starting its machine", weight: 0.15, expected: 90 },
@@ -132,7 +131,7 @@ export function unbox(getSession) {
             progress: progressOf(record) };
     }
 
-    // How much of the M is assembled: each step done, in whatever order CGP finished them. The step the headline
+    // How much of the bar is filled: each step done, in whatever order CGP finished them. The step the headline
     // shows, the first one not done, adds some more, which eases toward its end.
     function progressOf(record) {
         if (!record) {
@@ -1101,7 +1100,7 @@ export function unbox(getSession) {
     const canvas = createCanvas({
         id: CANVAS_ID,
         displayName: "Moderne",
-        description: "A Moderne coming up for this session: the Moderne M assembling as the DX starts, what is happening now, " +
+        description: "A Moderne coming up for this session: what is happening as the DX starts, " +
             "and how to sign in to it once it is ready. moderne_unbox opens it.",
         inputSchema: { type: "object", properties: {} },
         open: async ({ instanceId }) => {
@@ -1162,9 +1161,6 @@ export function unbox(getSession) {
         const route = rest.join("/");
         if (req.method === "GET" && route === "") {
             return send(200, "text/html; charset=utf-8", readFileSync(PAGE));
-        }
-        if (req.method === "GET" && route === "assembling-m.js") {
-            return send(200, "text/javascript; charset=utf-8", readFileSync(DRAWING));
         }
         if (req.method === "GET" && route === "status") {
             return send(200, "application/json", JSON.stringify(statusOf()));
