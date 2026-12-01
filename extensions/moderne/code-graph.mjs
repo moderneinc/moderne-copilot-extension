@@ -81,9 +81,9 @@ export function codeGraphCanvas(log, { getSession = () => null, launchOf = () =>
     return createCanvas({
         id: "moderne-code-graph",
         displayName: "Moderne code graph",
-        description: "The code that `mod build --code-graph` parses in a working set, drawn in 3D while it parses it: " +
-            "repositories, their code, the types the code uses, and what each build is doing. It shows the working " +
-            "set's latest build, and the next one once it starts.",
+        description: "A Moderne build of a working set, drawn in 3D while it parses the code: the repositories, their " +
+            "code, the types the code uses, and what the build is doing. It shows the working set's latest build, and " +
+            "the next one once it starts.",
         inputSchema: {
             type: "object",
             properties: {
@@ -93,7 +93,7 @@ export function codeGraphCanvas(log, { getSession = () => null, launchOf = () =>
                 },
                 moderne: {
                     type: "string",
-                    description: "The name of the Moderne that moderne_unbox unboxed and this build publishes to, if any.",
+                    description: "The name of the Moderne that moderne_unbox set up and this build publishes to, if any.",
                 },
             },
             required: ["workingSet"],

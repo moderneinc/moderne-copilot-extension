@@ -38,7 +38,7 @@ export function moderneSessions(getSession) {
                 goal: { type: "string", description: "What the session works toward, and when it is done, in the user's words." },
                 every: { type: "string", description: "How often the session repeats, such as 6h, 30m or 1d. Leave it out for a session that runs once." },
                 workingSet: { type: "string", description: "The working set's folder, as an absolute path. Leave it out to use the one of the Moderne that moderne_unbox set up." },
-                moderne: { type: "string", description: "The name of the Moderne that moderne_unbox unboxed, whose working set and CLI profile to use." },
+                moderne: { type: "string", description: "The name of the Moderne that moderne_unbox set up, whose working set and CLI profile to use." },
             },
             required: ["goal"],
         },
