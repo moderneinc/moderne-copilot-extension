@@ -333,7 +333,7 @@ export function unbox(getSession) {
             const now = record.state === "READY" ? "is already running." : "is starting. It can take a few minutes.";
             return `Moderne at ${record.url} ${now} Next the Moderne CLI on this machine is set up for it. The ` +
                 "moderne-unbox canvas shows each step. You get a message as each finishes. You also get one when the user " +
-                "needs to do something in the canvas. Tell the user what is happening, and don't wait in a loop.";
+                "needs to do something in the canvas. Tell the user what is happening. Don't wait in a loop.";
         } catch (e) {
             return failedNow("Couldn't unbox Moderne", e);
         }

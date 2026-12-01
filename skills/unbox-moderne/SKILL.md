@@ -24,9 +24,9 @@ If the user picks Not now, nothing builds. The Moderne CLI is still set up for i
 
 Call `moderne_unbox` again when the user wants another GitHub organization in their Moderne. Pass `organization` if they named it.
 
-Once the Moderne CLI on this machine is signed in to a Moderne the tool unboxed, the tool doesn't ask for the token again. It asks which organization to add, in a dialog where there is one, and starts its build. Decline or Cancel in the dialog adds none. Every organization builds in the same folder, `~/moderne/<name>`.
+Once the Moderne CLI on this machine is signed in to a Moderne the tool unboxed, the tool doesn't ask for the token again. It asks which organization to add, in a dialog where there is one. Then it starts its build. Decline or Cancel in the dialog adds none. Every organization builds in the same folder, `~/moderne/<name>`.
 
-If the CLI's sign-in no longer works, the tool says so. The CLI signs in again, as below, and the canvas asks about the organization after that.
+If the CLI's sign-in no longer works, the tool says so. The CLI signs in again, as below. Then the canvas asks about the organization.
 
 One build runs at a time. If one is still running, the tool says so. Wait for its message, then call the tool again.
 
@@ -35,11 +35,11 @@ One build runs at a time. If one is still running, the tool says so. Wait for it
 The tool returns once the user has given the token. Then the `moderne-unbox` canvas shows Moderne coming up: its machine, its name and its certificate, as the Moderne M assembles. A Moderne that is already running takes moments. One the Code Genome Project starts now takes a few minutes. Don't wait in a loop and don't poll. The extension sends you a message as each step finishes:
 
 1. The Moderne CLI on this machine needs the user to sign in. The canvas shows a code and a button that opens the sign-in page. Ask the user to enter the code there and sign in, as the message says. The CLI waits up to 10 minutes. Each sign-in makes a new personal access token in the user's name. The CLI keeps it, so this comes only when the CLI has no sign-in to Moderne that works.
-2. Moderne is up, and the Moderne CLI on this machine uses it. If this machine had `mod`, the extension used that one. Otherwise it installed the CLI with `curl -fsSL <address>/cli | bash`. The message says which. It also says what Moderne's store has. The canvas asks about the organization. Tell the user to answer it there.
+2. Moderne is up. The Moderne CLI on this machine uses it. If this machine had `mod`, the extension used that one. Otherwise it installed the CLI with `curl -fsSL <address>/cli | bash`. The message says which. It also says what Moderne's store has. The canvas asks about the organization. Tell the user to answer it there.
 3. The build started: `mod publish ~/moderne/<name> --sync-csv github://github.com/<org> --organization <org> --code-graph`, on this machine. Moderne keeps the other organizations it has, and `--organization` builds only this one. The `moderne-code-graph` canvas draws it as it parses. It takes about a minute for each repository.
 4. The build finished, with how many LSTs were published and how many failed.
 
-If the user picks Not now, a message says so, and no build follows.
+If the user picks Not now, a message says so. No build follows.
 
 If the `mod` on this machine is signed in to another Moderne, the canvas asks whether to switch it, and a message tells you so. Tell the user to answer it there.
 
