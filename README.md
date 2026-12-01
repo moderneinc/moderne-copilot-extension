@@ -97,9 +97,9 @@ In the GitHub Copilot app:
 
 1. Open Customize. Choose Add, then Manage marketplaces.
 2. Enter `moderneinc/moderne-copilot-extension` and choose Add. Close the dialog.
-3. Choose Add, then Plugin. Enter `moderne@moderne-copilot-extension` and choose Install.
+3. Search Customize for `moderne`. Choose Install on the `moderne` plugin.
 
-Then start a new session and ask Copilot to set up Moderne.
+Then start a new session and ask Copilot to set up Moderne. The app runs the extension with no setting to change.
 
 With Copilot CLI:
 
