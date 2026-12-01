@@ -685,11 +685,16 @@ export function unbox(getSession) {
         let token = here ? await tenantToken(record.profile).catch(() => null) : null;
         let listing = token ? await check(token) : null;
         if (!listing || listing.status === 401) {
-            if (!here) {
+            // The CLI guesses the auth server of a host under moderne.io, and its realm is wrong for a DX that CGP
+            // starts. So edit names the one DX names. A profile pointed here before, with another, is pointed again.
+            // That drops its token, which is why it waits until the CLI signs in anyway.
+            const auth = await authServerOf(record);
+            const saved = here && auth ? await savedAuthServer(mod, record.profile) : null;
+            if (!here || (auth && trimmed(saved) !== trimmed(auth))) {
                 // The CLI finds the API at api.<host>. The installer of a DX at an address may name another.
                 const api = record.via === "address" && record.api && record.api !== defaultApi(record.url) ? ["--api", record.api] : [];
-                await runOrStop(mod, ["config", "moderne", "edit", record.url, ...api], logFile,
-                    `The Moderne CLI could not point at ${record.host}.`, record.profile);
+                await runOrStop(mod, ["config", "moderne", "edit", record.url, ...api, ...(auth ? ["--auth-server-url", auth] : [])],
+                    logFile, `The Moderne CLI could not point at ${record.host}.`, record.profile);
             }
             await login(mod, record, logFile);
             token = await tenantToken(record.profile);
@@ -1543,6 +1548,28 @@ async function checkSignIn(mod, record) {
     const said = failureOf(err || out);
     throw new UnboxError(`${record.host} did not answer the Moderne CLI.${said ? ` It said: ${said}` : ""}`, "The Moderne CLI is not set up");
 }
+
+// The auth server a DX names at its API's /cli/config, which needs no sign-in. Null where it names none, or doesn't
+// answer, as on SaaS.
+async function authServerOf(record) {
+    try {
+        const response = await fetch(`${record.api ?? defaultApi(record.url)}/cli/config`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+        const named = response.ok ? (await response.json())?.authServerUrl : null;
+        return typeof named === "string" && /^https?:\/\/\S+$/.test(named) ? named : null;
+    } catch {
+        return null;
+    }
+}
+
+// The auth server a profile names, as `mod config get tenant.authBaseUrl` prints it. Null where it names none and the
+// CLI guesses one. Neither `mod config moderne show` nor the profiles' list prints it.
+async function savedAuthServer(mod, profile) {
+    const { code, out } = await query(mod, ["config", "get", "tenant.authBaseUrl"], profile);
+    return code === 0 && out.trim() ? out.trim() : null;
+}
+
+// A URL without its trailing slashes, to compare two that name one place.
+const trimmed = (url) => url?.replace(/\/+$/, "") ?? null;
 
 // The API the CLI finds for a tenant on its own: api.<host>.
 function defaultApi(url) {
