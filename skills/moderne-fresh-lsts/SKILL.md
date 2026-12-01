@@ -15,7 +15,7 @@ A long-lived `mod copilot chat` session republishes each organization every 12 h
 
 Each GitHub organization is its own listing. `mod publish <folder> --sync-csv github://github.com/<org> --organization <org>` refreshes that organization's repositories. Moderne keeps the other organizations' rows in its list, and `mod` reads that whole list back, so `--organization` keeps the build to this one. So a refresh names each organization the Moderne holds. Either run the command once for each organization, or give one `/every` goal that lists them all. Never run `--sync-csv` without a listing to mean all of them. In a folder that built before, it rebuilds only the organization that folder built last.
 
-1. The session runs on a machine that stays up. The `moderne-sessions` skill sets one up. On this machine it works only while the machine is awake. Moderne takes LSTs only from admins, so that machine's Moderne CLI signs in with an admin's token.
+1. The session runs on a machine that stays up. The `moderne-sessions` skill sets one up. On this machine it works only while the machine is awake. Moderne takes LSTs only from accounts with the `lst:publish` scope, so that machine's Moderne CLI signs in with such an account's token.
 2. Start the session with this as its goal, filling in the folder and the organizations. `moderne_unbox` named them when it said what the Moderne has.
 
    ```
@@ -35,7 +35,7 @@ A workflow in a repository builds its LST on every push to its default branch an
 1. Copy `moderne-lst.yml` beside this skill to `.github/workflows/moderne-lst.yml` in the repository.
 2. Replace `MODERNE_URL` with the user's Moderne, such as `https://acme.moderne.io`.
 3. Set up the build tools the repository needs, where the workflow says so. The build runs the repository's own build tool.
-4. Add a repository or organization secret `MODERNE_TOKEN`: a Moderne token of an admin. Moderne takes LSTs only from admins. An admin makes the token on Moderne's web page, under their profile.
+4. Add a repository or organization secret `MODERNE_TOKEN`: a Moderne token of an account with the `lst:publish` scope. Moderne takes LSTs only from such accounts. The account's owner makes the token on Moderne's web page, under their profile.
 
 The workflow installs the Moderne CLI from the user's Moderne, signed in with that token. That also sets Moderne as the place LSTs publish to.
 

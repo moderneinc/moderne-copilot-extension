@@ -9,7 +9,7 @@ A `mod copilot chat` session is Copilot driving Moderne toward one goal, such as
 
 For a session on this machine, call `moderne_start_session`, even one that repeats, such as "every 6 hours". It starts `mod copilot chat` in a terminal of its own, and the Copilot app can show it. Never use Copilot's own child sessions or scheduled tasks for a Moderne session. This skill is for sessions that must outlive this laptop.
 
-Every team runs long-lived machines its own way: Kubernetes, ECS, Azure Container Apps, Codespaces, plain VMs. Moderne uses devpods. This skill helps the user make a container image for their way, and a guide their teammates can follow.
+Every team runs long-lived machines its own way: Kubernetes, ECS, Azure Container Apps, Codespaces, plain VMs. This skill helps the user make a container image for their way, and a guide their teammates can follow.
 
 ## Ask first
 

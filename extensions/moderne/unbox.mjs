@@ -233,11 +233,11 @@ export function unbox(getSession) {
 
     const tool = {
         name: "moderne_unbox",
-        description: "Unbox a Moderne for a GitHub organization. It finds the user's Moderne DX by their Code Genome Project " +
-            "token, sets up the Moderne CLI for it, and builds the organization's LSTs on this machine. Call it again " +
-            "to add another GitHub organization to that Moderne. It asks the user for the token and the organization itself, " +
-            "so never ask for the token in the conversation. The moderne-unbox canvas shows Moderne coming up. You get a " +
-            "message as each step finishes.",
+        description: "Set up Moderne for a GitHub organization. It finds the user's Moderne from their Code Genome Project " +
+            "token, or from the address of a Moderne they have. It sets up the Moderne CLI for it, and builds the " +
+            "organization's LSTs on this machine. Call it again to add another GitHub organization to that Moderne. It asks " +
+            "the user for the token or address and for the organization itself, so never ask for the token in the " +
+            "conversation. The moderne-unbox canvas shows Moderne being set up. You get a message as each step finishes.",
         parameters: {
             type: "object",
             properties: {
@@ -1100,8 +1100,8 @@ export function unbox(getSession) {
     const canvas = createCanvas({
         id: CANVAS_ID,
         displayName: "Moderne",
-        description: "A Moderne coming up for this session: what is happening as the DX starts, " +
-            "and how to sign in to it once it is ready. moderne_unbox opens it.",
+        description: "Moderne being set up for this session: each step as it happens, and how to sign in " +
+            "once it is ready. moderne_unbox opens it.",
         inputSchema: { type: "object", properties: {} },
         open: async ({ instanceId }) => {
             panels.set(instanceId, true);

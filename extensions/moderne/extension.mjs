@@ -23,9 +23,9 @@
 // The moderne_start_session tool is in sessions.mjs. It starts a long-lived mod copilot chat session on this
 // machine, in a terminal of its own. The code graph canvas's session buttons start one the same way.
 //
-// The moderne_unbox tool and the moderne-unbox canvas are in unbox.mjs. They find the Moderne DX of a
-// Code Genome Project token, set up the Moderne CLI for it and start the build of a GitHub
-// organization on this machine.
+// The moderne_unbox tool and the moderne-unbox canvas are in unbox.mjs. They find the user's Moderne
+// from a Code Genome Project token or the address of a Moderne they have, set up the Moderne CLI for
+// it and start the build of a GitHub organization on this machine.
 //
 // stdout is Copilot's JSON-RPC channel, so this never prints. Logs go to stderr, which Copilot
 // keeps in its logs directory.
