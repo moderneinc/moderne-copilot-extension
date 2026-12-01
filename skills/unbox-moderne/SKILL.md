@@ -42,7 +42,7 @@ If the `mod` on this machine is signed in to another Moderne, the canvas asks wh
 
 Tell the user about each step in a sentence of your own. The extension's messages start with `[Moderne]`, which only tells you they come from the extension and not from the user. Never write that tag to the user. Never print a token.
 
-A Moderne the Code Genome Project started has an admin user. The first message names it, and the canvas has its password, which it copies for the user. So the user signs in to Moderne's web page as that user, with that password. Don't ask for the password, and never print it. A Moderne with no admin user takes the account Moderne gave the user, and the message says so.
+The first message says how the user signs in to Moderne's web page. A Moderne the Code Genome Project starts now lets them sign in with their GitHub account. While it holds only public code, anyone with a GitHub account can sign in. Once it holds private code, only members of the GitHub organizations that code comes from can sign in. A Moderne it started before has an admin user instead. The message names that user. The canvas has its password and copies it for the user. Don't ask for the password. Never print it. A Moderne the Code Genome Project didn't start takes the account Moderne gave the user.
 
 ## While the build runs
 
@@ -55,7 +55,7 @@ The first build's message reminds you. Later builds don't.
 
 ## When it is done
 
-The code graph canvas offers to open Moderne in the browser, to copy the admin password where there is one, and a few `mod copilot chat` sessions to start, such as fixing vulnerable dependencies. When the user picks one, a message from the extension says which. Help them start it.
+The code graph canvas offers to open Moderne in the browser. It also offers a few `mod copilot chat` sessions to start, such as fixing vulnerable dependencies. For a Moderne with an admin user, it copies the password too. When the user picks a session, a message from the extension says which. Help them start it.
 
 ## If something fails
 

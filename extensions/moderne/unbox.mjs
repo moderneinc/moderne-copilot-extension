@@ -17,7 +17,8 @@
 // rows in its store's repos.csv, so --organization builds only the one added.
 //
 // The CGP token never reaches the agent. It is kept in the launch's file, which only its owner can read, until
-// the CLI is set up. A DX CGP started has an admin user. Its password stays in that file and the canvases.
+// the CLI is set up. People sign in to a DX that CGP starts now with their GitHub account. One it started before
+// has an admin user. Its password stays in that file and the canvases.
 //
 // The canvas is served like the others: loopback, a random token at the start of each path, and a Host header
 // that must name the server. It answers GET, and POST only for the user's answers, from its own page.
@@ -108,7 +109,7 @@ export function unbox(getSession) {
         if (!current) {
             // The admin's password goes only to this canvas's own page, which copies it for the user.
             return { phase: "ready", headline: "Moderne is ready", detail: host, progress: 1, url: record.url,
-                admin: record.admin ?? null };
+                signIn: record.signIn ?? null, admin: adminShown(record) };
         }
         return { phase: "starting", headline: current.headline(host, record.steps?.[current.id]), detail: host,
             progress: progressOf(record) };
@@ -326,6 +327,7 @@ export function unbox(getSession) {
                 workingSet: before?.workingSet ?? join(homedir(), "moderne", instance.name),
                 organizations: before?.organizations ?? [],
                 organization: undefined, // the organization this launch builds, once the user names it
+                signIn: signInFrom(instance.signIn) ?? before?.signIn,
                 admin: adminOf(instance.admin) ?? before?.admin,
                 steps: stepsOf(instance, {}),
             };
@@ -565,6 +567,7 @@ export function unbox(getSession) {
             const instance = instanceOf(body);
             record.steps = stepsOf(instance, record.steps);
             record.state = instance.state;
+            record.signIn = signInFrom(instance.signIn) ?? record.signIn;
             record.admin = adminOf(instance.admin) ?? record.admin;
             save(record);
         }
@@ -994,7 +997,7 @@ export function launchOf(name) {
         // The sessions the canvas offers work on the organization of the build it drew.
         organization: record.build?.organization ?? record.organizations.at(-1) ?? null,
         buildEnded: !!record.build?.endedAt,
-        admin: adminOf(record.admin),
+        admin: adminShown(record),
     } : null;
 }
 
@@ -1005,8 +1008,23 @@ function adminOf(admin) {
     return typeof name === "string" && name && typeof password === "string" && password ? { name, password } : null;
 }
 
+// "github" where CGP says people sign in to the DX with their GitHub account, as it says of each DX it starts now.
+// Null otherwise.
+function signInFrom(signIn) {
+    return signIn === "github" ? signIn : null;
+}
+
+// The admin user whose password the canvases copy, or null. A DX that people sign in to with GitHub has none, even
+// where the launch's file kept one from an earlier DX of the same name.
+function adminShown(record) {
+    return record.signIn === "github" ? null : record.admin ?? null;
+}
+
 // How the user signs in to the DX's web page, for the agent. The password stays in the canvas.
 function signInOf(record) {
+    if (record.signIn === "github") {
+        return "The user signs in to its web page with their GitHub account.";
+    }
     return record.admin
         ? `The user signs in to its web page as ${record.admin.name}. The moderne-unbox canvas has the password, so don't ask for it.`
         : "The user signs in to its web page with the account Moderne gave them.";
@@ -1162,6 +1180,7 @@ function readLaunch(file) {
         record.build.organization = record.organization;
         delete record.organization;
     }
+    record.signIn = signInFrom(record.signIn) ?? undefined;
     record.admin = adminOf(record.admin) ?? undefined;
     record.organizations ??= record.build?.organization ? [record.build.organization] : [];
     record.steps ??= {};
