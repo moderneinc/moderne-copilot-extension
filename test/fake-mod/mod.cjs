@@ -92,6 +92,65 @@ if (args[0] === "agent" && args[1] === "close") {
     return;
 }
 
+// `mod publish <dir> --sync-csv <listing> --code-graph`: logs its arguments and the LST store it was given in
+// MOD_LSTS_ARTIFACTS_MAVEN_0_*, then prints the summary mod prints, after FAKE_PUBLISH_MS (default 300).
+// FAKE_PUBLISH_FAIL=1 exits 1 with no summary.
+if (args[0] === "publish") {
+    log(`publish ${JSON.stringify(args)} store=${JSON.stringify(process.env.MOD_LSTS_ARTIFACTS_MAVEN_0_URL ?? null)} ` +
+        `auth=${JSON.stringify(process.env.MOD_LSTS_ARTIFACTS_MAVEN_0_AUTHORIZATION ?? null)}`);
+    setTimeout(() => {
+        if (process.env.FAKE_PUBLISH_FAIL) {
+            process.stderr.write("fake publish failed\n");
+            process.exit(1);
+        }
+        process.stdout.write("Listing the repositories of github.com/fake\nPublished 3 LSTs; skipped 0 unchanged; 0 failed; 3 repositories.\n");
+        log("publish end");
+        process.exit(0);
+    }, Number(process.env.FAKE_PUBLISH_MS || 300));
+    return;
+}
+
+// `mod config moderne show` names FAKE_TENANT, if set. `mod config get tenant.authorization --reveal` prints
+// FAKE_TENANT_TOKEN, if set.
+if (args[0] === "config" && args[1] === "moderne" && args[2] === "show") {
+    log("config moderne show");
+    process.stdout.write(process.env.FAKE_TENANT ? `Moderne CLI is directed to ${process.env.FAKE_TENANT}\n` : "No tenant is configured.\n");
+    process.exit(0);
+}
+if (args[0] === "config" && args[1] === "get" && args[2] === "tenant.authorization") {
+    log("config get tenant.authorization");
+    if (!process.env.FAKE_TENANT_TOKEN) {
+        process.exit(1);
+    }
+    process.stdout.write(`Bearer ${process.env.FAKE_TENANT_TOKEN}\n`);
+    process.exit(0);
+}
+
+// `mod config moderne edit <url>`, `mod config moderne login -y --with-token` and
+// `mod config lsts artifacts maven add <url>`, as DX's installer runs them. Each logs its arguments. login also logs
+// what it read on stdin, and the names of the variables in its environment that hold that token. It answers after
+// FAKE_LOGIN_MS (default 0). FAKE_CONFIGURE_FAIL=1 fails each of them with exit 1, as mod does.
+const configures = args[0] === "config" && ((args[1] === "moderne" && ["edit", "login"].includes(args[2])) ||
+    (args[1] === "lsts" && args[2] === "artifacts" && args[3] === "maven" && args[4] === "add"));
+if (configures) {
+    let input = "";
+    process.stdin.on("data", (d) => (input += d));
+    process.stdin.on("end", () => setTimeout(() => {
+        const token = input.trim();
+        const inEnv = Object.keys(process.env).filter((name) => token && process.env[name].includes(token));
+        log(`configure ${JSON.stringify(args)}` + (args[2] === "login" ? ` stdin=${JSON.stringify(input)} inEnv=${JSON.stringify(inEnv)}` : ""));
+        if (process.env.FAKE_CONFIGURE_FAIL) {
+            process.stderr.write(args[2] === "login" ? "The token was not accepted.\n" : `fake mod: ${args[2]} ${args.at(-1)} failed\n`);
+            process.exit(1);
+        }
+        process.stdout.write(args[2] === "edit" ? `Configuring tenant ${args[3]}\n`
+            : args[2] === "login" ? "Logging in to tenant\n" : `LSTs go to ${args.at(-1)}\n`);
+        process.exit(0);
+    }, args[2] === "login" ? Number(process.env.FAKE_LOGIN_MS || 0) : 0));
+    process.stdin.resume();
+    return;
+}
+
 log(`start ${JSON.stringify(args)} ppid=${process.ppid}`);
 if (args[0] !== "agent" || args[1] !== "attach" || !args.includes("--json") || !args.includes("--inbox")) {
     process.stderr.write("fake mod: only `agent attach <changeset> --inbox <dir> --json`\n");

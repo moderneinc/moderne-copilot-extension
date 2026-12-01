@@ -1,7 +1,8 @@
 {
   "name": "moderne",
-  "description": "Messages from the agents working on a Moderne changeset, and a live canvas of the changeset.",
-  "version": "0.1.0",
+  "description": "Unbox a Moderne for a GitHub organization and watch its first build, follow the agents working on a Moderne changeset, and set up long-lived mod copilot chat sessions.",
+  "version": "0.2.0",
   "author": { "name": "Moderne" },
-  "extensions": "extensions"
+  "extensions": "extensions",
+  "skills": "skills"
 }

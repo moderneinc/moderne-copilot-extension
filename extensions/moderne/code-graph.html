@@ -2,8 +2,13 @@
 <!--
   The moderne-code-graph canvas. code-graph.mjs serves it beside the script of @moderneinc/code-graph
   and, under code-graph/, the stream of the working set's latest build. The view fills the panel and
-  writes its own status line, which says it is waiting until a build starts. Its colours follow the
-  surface behind it, which is the Copilot app's, light or dark.
+  writes its own status line, which says it is waiting until a build starts. It draws H3's classic
+  look. On a dark theme it paints H3's black itself. On a light one it takes deeper hues on the
+  Copilot app's ground.
+  When moderne_unbox started the build, the moderne route names the Moderne it publishes to. Once the
+  build ends, a panel at the bottom offers to open it, and a few mod copilot chat sessions to start.
+  For a Moderne with an admin user, it also copies the password. The panel hides while the next
+  organization's build runs in the same folder.
 -->
 <html lang="en">
 <head>
@@ -16,16 +21,28 @@
     /* Fallbacks for a plain browser; the Copilot app injects its own surface and text tokens. */
     --cg-bg: #ffffff;
     --cg-fg: #232342;
+    --cg-muted: #62627a;
+    --cg-line: rgba(35, 35, 66, 0.14);
+    --cg-action: #0d5cd9;
+    --cg-on-action: #ffffff;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-color-mode="light"]):not([data-theme-tone="light"]) {
       --cg-bg: #0d1117;
       --cg-fg: #f1f0ea;
+      --cg-muted: #9c9ca8;
+      --cg-line: rgba(240, 240, 246, 0.16);
+      --cg-action: #4d8eff;
+      --cg-on-action: #0d1117;
     }
   }
   :root[data-color-mode="dark"], :root[data-theme-tone="dark"] {
     --cg-bg: #0d1117;
     --cg-fg: #f1f0ea;
+    --cg-muted: #9c9ca8;
+    --cg-line: rgba(240, 240, 246, 0.16);
+    --cg-action: #4d8eff;
+    --cg-on-action: #0d1117;
   }
   html, body { height: 100%; margin: 0; }
   body {
@@ -36,19 +53,130 @@
     --code-graph-font-mono: "Geist Mono", var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
   }
   #graph { position: fixed; inset: 0; }
+  [hidden] { display: none !important; }
+  #next {
+    position: fixed; left: 0; right: 0; bottom: 0;
+    display: flex; flex-direction: column; gap: 12px;
+    padding: 16px 20px 20px;
+    background: var(--background-color-default, var(--cg-bg));
+    border-top: 1px solid var(--cg-line);
+    font-size: 14px; line-height: 20px;
+  }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button {
+    font: inherit; font-weight: 500; border-radius: 6px; padding: 6px 12px; cursor: pointer;
+    border: 1px solid var(--cg-line); background: transparent; color: inherit;
+  }
+  button.primary { background: var(--cg-action); border-color: var(--cg-action); color: var(--cg-on-action); }
+  button.quiet { border-color: transparent; color: var(--text-color-muted, var(--cg-muted)); padding-left: 0; padding-right: 0; }
+  #sessions { display: flex; flex-direction: column; gap: 4px; }
+  #sessions h2 { margin: 4px 0 0; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--text-color-muted, var(--cg-muted)); }
+  #sessions button { text-align: left; border-color: transparent; padding: 4px 0; font-weight: 400; }
+  #sessions button::after { content: " \2192"; color: var(--text-color-muted, var(--cg-muted)); }
+  #sessions button:hover { text-decoration: underline; text-underline-offset: 3px; }
 </style>
 </head>
 <body>
 <div id="graph"></div>
+<div id="next" hidden>
+  <div class="row">
+    <button type="button" class="primary" id="open">Open Moderne</button>
+    <button type="button" class="quiet" id="copy" hidden>Copy the admin password</button>
+  </div>
+  <div id="sessions">
+    <h2>Start a session</h2>
+  </div>
+</div>
 <script src="code-graph.iife.js"></script>
 <script>
   const { CodeGraphView, EventSourceSource } = ModerneCodeGraph;
-  const view = new CodeGraphView(document.getElementById("graph"), { status: true });
+  // H3's own look, as chosen for this view: bright hues, salmon edges and the circles of the x, y and z planes.
+  const view = new CodeGraphView(document.getElementById("graph"), { status: true, palette: "classic", ballOutline: "planes" });
   // Relative to this page, so under its token: the extension serves the stream there.
   view.setSource(new EventSourceSource("code-graph/events"));
   // The Copilot app marks its theme on the root element. The view watches data-theme, class and
   // style there, and this covers the app's own attributes too.
   new MutationObserver(() => view.refreshTheme()).observe(document.documentElement, { attributes: true });
+
+  // What comes after each build, when moderne_unbox started it. Each organization added to the Moderne
+  // builds in this folder, so the panel shows once a build ends, and hides while the next one runs.
+  const $ = (id) => document.getElementById(id);
+  let moderne = null;
+  let drawnEnded = false;
+  let made = false;
+  const post = (route) => fetch(route, { method: "POST" }).catch(() => {});
+  // The graph keeps the space above the panel, so the panel never covers the sphere.
+  const fit = () => ($("graph").style.bottom = $("next").hidden ? "" : `${$("next").offsetHeight}px`);
+  function make() {
+    for (const { id, label } of moderne.sessions ?? []) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.addEventListener("click", () => post(`session?id=${encodeURIComponent(id)}`));
+      $("sessions").append(button);
+    }
+    $("open").addEventListener("click", () => post("open"));
+    $("copy").addEventListener("click", async () => {
+      const password = moderne?.admin?.password;
+      if (password) {
+        $("copy").textContent = (await copyText(password)) ? "Copied" : "Couldn't copy it";
+        setTimeout(() => ($("copy").textContent = "Copy the admin password"), 2_000);
+      }
+    });
+    new ResizeObserver(fit).observe($("next"));
+    made = true;
+  }
+  // The clipboard, or, where WebKit keeps it from the page, a selected field and the copy command.
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      const field = document.createElement("textarea");
+      field.value = text;
+      field.readOnly = true;
+      field.style.cssText = "position: fixed; opacity: 0;";
+      document.body.append(field);
+      field.select();
+      try {
+        return document.execCommand("copy");
+      } catch {
+        return false;
+      } finally {
+        field.remove();
+      }
+    }
+  }
+  function showNext() {
+    const show = !!moderne && (drawnEnded || !!moderne.buildEnded);
+    if (show && !made) {
+      make();
+    }
+    $("copy").hidden = !moderne?.admin?.password;
+    if ($("next").hidden === show) {
+      $("next").hidden = !show;
+      fit();
+    }
+  }
+  // A run that starts after the last one was done is the next build.
+  view.on("phase", (phase) => {
+    if (phase === "done" || phase === "running") {
+      drawnEnded = phase === "done";
+      showNext();
+    }
+  });
+  // Read on a timer too: WebKit gives a page it thinks is hidden no frames, so the view's phase can lag.
+  async function readModerne() {
+    try {
+      const response = await fetch("moderne", { cache: "no-store" });
+      moderne = response.ok ? await response.json() : null;
+      showNext();
+    } catch {
+      // the extension restarts with its session
+    }
+    setTimeout(readModerne, 5_000);
+  }
+  readModerne();
 </script>
 </body>
 </html>

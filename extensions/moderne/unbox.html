@@ -1,0 +1,274 @@
+<!doctype html>
+<!--
+  The moderne-unbox canvas: a Moderne coming up for this Copilot session. The Moderne M assembles as it
+  comes up, and the status below it says what is happening now. Where Copilot shows no dialogs, the page
+  asks the user's questions itself, and the note above a question says what was wrong with the last answer.
+  Once Moderne is ready it says how to sign in to it. For a DX with an admin user, it copies the password.
+  unbox.mjs serves it beside assembling-m.js, the drawing, and three routes: status (GET), and answer and
+  open (POST, from this page only). Its colours follow the Copilot app's surface and text, light or dark.
+  The M's six cells are Moderne's brand colours, with Deep Green for Digital Green on light surfaces.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Moderne</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    /* Fallbacks for a plain browser. The Copilot app injects its own surface and text tokens. */
+    --u-bg: #ffffff;
+    --u-fg: #232342;
+    --u-muted: #62627a;
+    --u-line: rgba(35, 35, 66, 0.14);
+    --u-error: #b42318;
+    --u-action: #0d5cd9;
+    --u-on-action: #ffffff;
+    --m-arc: #1d5937;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-color-mode="light"]):not([data-theme-tone="light"]) {
+      --u-bg: #0d1117; --u-fg: #f1f0ea; --u-muted: #9c9ca8; --u-line: rgba(240, 240, 246, 0.16);
+      --u-error: #f97066; --u-action: #4d8eff; --u-on-action: #0d1117; --m-arc: #30f284;
+    }
+  }
+  :root[data-color-mode="dark"], :root[data-theme-tone="dark"] {
+    --u-bg: #0d1117; --u-fg: #f1f0ea; --u-muted: #9c9ca8; --u-line: rgba(240, 240, 246, 0.16);
+    --u-error: #f97066; --u-action: #4d8eff; --u-on-action: #0d1117; --m-arc: #30f284;
+  }
+  :root {
+    --surface: var(--background-color-default, var(--u-bg));
+    --text: var(--text-color-default, var(--u-fg));
+    --muted: var(--text-color-muted, var(--u-muted));
+    --m-lower-left: #3e7bf6;
+    --m-wedge: #c7e84b;
+    --m-bottom-bar: #e6399b;
+    --m-middle-bar: #25d0c0;
+    --m-top-right: #9d5be8;
+    --mono: "Geist Mono", var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--surface);
+    color: var(--text);
+    font-family: Geist, var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
+    font-size: 14px;
+    line-height: 20px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--gap);
+    padding: var(--pad);
+    height: 100vh;
+    --pad: 20px;
+    --gap: 16px;
+    --cap: 480px;
+    /* Room for every status but a form, so the M keeps its size from one step to the next. */
+    --reserve: 132px;
+    /* The canvas's side when no form shows, and the M's share of it (17.75 of assembling-m.js's 19.88 logo units). */
+    --side: min(var(--cap), 100vw - 2 * var(--pad), 100vh - 2 * var(--pad) - var(--gap) - var(--reserve));
+    --m-share: 0.893;
+  }
+  /* The M is a square as wide as the pane allows, and gives up height to the status when the pane is short.
+     The auto margins centre the two when there is room to spare. */
+  canvas {
+    display: block; width: min(100%, var(--cap)); flex: 0 1 min(var(--cap), 100vw - 2 * var(--pad)); min-height: 0; margin-top: auto;
+    color: var(--text);
+  }
+  /* As wide as the M, so the text lines up with it. */
+  .status {
+    flex: none; width: min(100%, max(300px, var(--side) * var(--m-share))); min-height: var(--reserve); margin-bottom: auto;
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  h1 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em; }
+  .detail { margin: 0; color: var(--muted); font-family: var(--mono); font-size: 12px; line-height: 18px; }
+  .detail:empty { display: none; }
+  .track { height: 2px; background: var(--u-line); overflow: hidden; }
+  .track > i { display: block; height: 100%; background: currentColor; transform-origin: left; transform: scaleX(0); transition: transform 600ms ease; }
+  .note { margin: 0; color: var(--u-error); }
+  [hidden] { display: none !important; }
+  form { display: flex; flex-direction: column; gap: 12px; }
+  form p { margin: 0; color: var(--muted); }
+  #fields { display: flex; flex-direction: column; gap: 12px; }
+  #fields:empty { display: none; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; line-height: 16px; color: var(--muted); }
+  input {
+    font: inherit; font-size: 14px; color: var(--text); background: transparent;
+    border: 1px solid var(--u-line); border-radius: 6px; padding: 6px 8px;
+  }
+  input:focus { outline: 2px solid var(--u-action); outline-offset: -1px; border-color: transparent; }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  button {
+    font: inherit; font-weight: 500; border-radius: 6px; padding: 6px 12px; cursor: pointer;
+    border: 1px solid var(--u-line); background: transparent; color: var(--text);
+  }
+  button.primary { background: var(--u-action); border-color: var(--u-action); color: var(--u-on-action); }
+  button.quiet { border-color: transparent; color: var(--muted); padding-left: 0; padding-right: 0; }
+  #ready { display: flex; flex-direction: column; gap: 8px; }
+  .signin { margin: 0; color: var(--muted); font-size: 12px; line-height: 16px; }
+</style>
+</head>
+<body>
+<canvas id="m" role="img" aria-label="The Moderne M"></canvas>
+<div class="status">
+  <div aria-live="polite"><h1 id="headline">Moderne</h1></div>
+  <p id="detail" class="detail"></p>
+  <div class="track" id="track" aria-hidden="true"><i id="fill"></i></div>
+  <p id="note" class="note" hidden></p>
+  <form id="question" hidden autocomplete="off">
+    <p id="question-text"></p>
+    <div id="fields"></div>
+    <div class="row" id="choices"></div>
+  </form>
+  <div id="ready" hidden>
+    <div class="row">
+      <button type="button" class="primary" id="open">Open Moderne</button>
+      <button type="button" class="quiet" id="copy" hidden>Copy the password</button>
+    </div>
+    <p class="signin" id="signin">Sign in with the account Moderne gave you.</p>
+  </div>
+</div>
+<script src="assembling-m.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const m = AssemblingM.create($("m"));
+const READ_MS = 2_000;
+// The M's phase for the launch's. A question holds the tiles turning, and a failure stops and dims them.
+const PHASES = { waiting: "discovering", asking: "discovering", finding: "discovering", starting: "building", ready: "finished", failed: "stopped" };
+let shownQuestion = null;
+let password = null;
+
+function show(status) {
+  const progress = Math.max(0, Math.min(1, status.progress ?? 0));
+  m.set({ phase: PHASES[status.phase] ?? "building", progress });
+  $("headline").textContent = status.headline ?? "Moderne";
+  $("detail").textContent = status.detail ?? "";
+  $("fill").style.transform = `scaleX(${progress})`;
+  $("track").hidden = status.phase === "asking" || status.phase === "ready";
+  $("m").setAttribute("aria-label", `The Moderne M, ${Math.round(progress * 100)}% assembled`);
+  $("note").hidden = !status.message;
+  $("note").textContent = status.message ?? "";
+  showQuestion(status.question ?? null);
+  $("ready").hidden = status.phase !== "ready";
+  if (status.phase === "ready") {
+    // A DX the Code Genome Project started has an admin user. Others sign in as Moderne set them up.
+    password = status.admin?.password ?? null;
+    $("copy").hidden = !password;
+    $("signin").textContent = status.admin ? `Sign in as ${status.admin.name}.` : "Sign in with the account Moderne gave you.";
+  }
+}
+
+// The question, drawn once, so typing isn't lost to the next read.
+function showQuestion(question) {
+  const key = question ? question.id : null;
+  if (key === shownQuestion) {
+    return;
+  }
+  shownQuestion = key;
+  $("question").hidden = !question;
+  $("fields").replaceChildren();
+  $("choices").replaceChildren();
+  if (!question) {
+    return;
+  }
+  $("question-text").textContent = question.text;
+  for (const field of question.fields ?? []) {
+    const label = document.createElement("label");
+    label.textContent = field.label;
+    const input = document.createElement("input");
+    input.name = field.id;
+    input.type = field.secret ? "password" : "text";
+    input.required = true;
+    input.spellcheck = false;
+    input.autocapitalize = "off";
+    if (field.example) {
+      input.placeholder = field.example;
+    }
+    input.value = field.value ?? "";
+    label.append(input);
+    $("fields").append(label);
+  }
+  const choices = question.choices ?? [{ id: "ok", label: "Start" }];
+  for (const [i, choice] of choices.entries()) {
+    const button = document.createElement("button");
+    button.type = i === 0 ? "submit" : "button";
+    button.className = i === 0 ? "primary" : "";
+    button.textContent = choice.label;
+    button.dataset.choice = choice.id;
+    if (i > 0) {
+      button.addEventListener("click", () => send(question, choice.id));
+    }
+    $("choices").append(button);
+  }
+  $("question").onsubmit = (event) => {
+    event.preventDefault();
+    send(question, choices[0].id);
+  };
+  $("fields").querySelector("input")?.focus();
+}
+
+async function send(question, choice) {
+  const values = Object.fromEntries([...$("fields").querySelectorAll("input")].map((input) => [input.name, input.value.trim()]));
+  await fetch("answer", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: question.id, values, choice }),
+  }).catch(() => {});
+  read();
+}
+
+$("open").addEventListener("click", () => fetch("open", { method: "POST" }).catch(() => {}));
+
+// The clipboard, or, where WebKit keeps it from the page, a selected field and the copy command.
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const field = document.createElement("textarea");
+    field.value = text;
+    field.readOnly = true;
+    field.style.cssText = "position: fixed; opacity: 0;";
+    document.body.append(field);
+    field.select();
+    try {
+      return document.execCommand("copy");
+    } catch {
+      return false;
+    } finally {
+      field.remove();
+    }
+  }
+}
+$("copy").addEventListener("click", async () => {
+  if (password) {
+    $("copy").textContent = (await copyText(password)) ? "Copied" : "Couldn't copy it";
+    setTimeout(() => ($("copy").textContent = "Copy the password"), 2_000);
+  }
+});
+
+// Reads on a timer rather than on animation frames: WebKit gives a page it thinks is hidden no frames,
+// and what the page says must not wait for them.
+let timer = 0;
+async function read() {
+  clearTimeout(timer);
+  try {
+    const response = await fetch("status", { cache: "no-store" });
+    if (response.ok) {
+      show(await response.json());
+    }
+  } catch {
+    // the extension restarts with its session, and the next read finds it again
+  }
+  timer = setTimeout(read, READ_MS);
+}
+read();
+
+// The Copilot app marks its theme on the root element, and WebKit can run this before late stylesheets apply.
+new MutationObserver(() => m.refreshTheme()).observe(document.documentElement, { attributes: true });
+addEventListener("load", () => m.refreshTheme());
+</script>
+</body>
+</html>

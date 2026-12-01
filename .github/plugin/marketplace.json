@@ -6,7 +6,7 @@
     {
       "name": "moderne",
       "source": "./",
-      "description": "Messages from the agents working on a Moderne changeset, and a live canvas of the changeset."
+      "description": "Unbox a Moderne for a GitHub organization and watch its first build, follow the agents working on a Moderne changeset, and set up long-lived mod copilot chat sessions."
     }
   ]
 }

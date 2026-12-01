@@ -7,6 +7,9 @@
 //   CALL_TOOL_DELAY_MS  delay before the first tool call (default 50)
 //   HARNESS_SESSION_ID  the Copilot session's id (default "harness")
 //   HARNESS_WORKSPACE_PATH  the session's workspacePath (default none, as with infinite sessions off)
+//   CALL_TOOL_NAME      the tool CALL_TOOL calls, by name (default the first)
+//   ELICIT=<json>       the host shows dialogs, and answers each session.ui.elicitation with the next of these
+//                       results in turn, such as {"action":"accept","content":{...}}; past the last, it cancels
 import { appendFileSync } from "node:fs";
 
 const record = (o) => appendFileSync(process.env.HARNESS_OUT, JSON.stringify({ t: Date.now(), pid: process.pid, ...o }) + "\n");
@@ -33,8 +36,31 @@ export async function joinSession(config = {}) {
             }
         }
     };
+    const elicitAnswers = process.env.ELICIT ? JSON.parse(process.env.ELICIT) : null;
     const session = {
         sessionId: process.env.HARNESS_SESSION_ID ?? "harness",
+        capabilities: { ui: { elicitation: !!elicitAnswers, canvases: true } },
+        ui: {
+            async elicitation(params) {
+                const answer = elicitAnswers?.shift() ?? { action: "cancel" };
+                record({ kind: "elicitation", params, answer: { action: answer.action } });
+                return answer;
+            },
+        },
+        rpc: {
+            canvas: {
+                // As the host does: it asks the canvas that declared the id to open, and shows what it answers.
+                async open({ canvasId, instanceId, input }) {
+                    const canvas = config.canvases.find((c) => c.declaration.id === canvasId);
+                    if (!canvas) {
+                        throw new Error(`no canvas ${canvasId}`);
+                    }
+                    const result = await canvas.open({ sessionId: "harness", extensionId: "user:moderne", canvasId, instanceId, input });
+                    record({ kind: "canvas.rpc-open", canvasId, instanceId, input, result });
+                    return { instanceId, canvasId, url: result.url };
+                },
+            },
+        },
         workspacePath: process.env.HARNESS_WORKSPACE_PATH || undefined,
         async send(options) {
             const messageId = `msg-${process.pid}-${++n}`;
@@ -91,7 +117,9 @@ export async function joinSession(config = {}) {
     if (process.env.CALL_TOOL) {
         setTimeout(async () => {
             for (const args of JSON.parse(process.env.CALL_TOOL)) {
-                const tool = config.tools[0];
+                const tool = process.env.CALL_TOOL_NAME
+                    ? config.tools.find((t) => t.name === process.env.CALL_TOOL_NAME)
+                    : config.tools[0];
                 const controller = new AbortController();
                 const t0 = Date.now();
                 try {
