@@ -18,7 +18,7 @@ The token tells Moderne which Moderne is the user's. What the tool asks next dep
 - **LSTs already.** The tool says which GitHub organizations they come from, such as `github.com/github`. Then it asks whether to add another.
 - **No LSTs yet.** The tool asks which GitHub organization to build.
 
-If the user picks Not now, nothing builds. The Moderne CLI is still set up for it. The tool's answer says what it found.
+If the user picks Decline or Cancel in the dialog, or Not now in the canvas, nothing builds. The Moderne CLI is still set up for it. The tool's answer says what it found.
 
 ## Add another organization
 

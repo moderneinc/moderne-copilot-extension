@@ -140,40 +140,30 @@ export function unbox(getSession) {
     // Asks in the canvas, which this opens. With `dialog`, it asks in the host's dialog instead where there is one;
     // only the tool's own questions use it, since the Copilot app can leave a dialog asked after the tool returned
     // unseen. `fields` are text inputs the user fills, with `value` filled in already, and `choices` the buttons
-    // they pick from. A dialog may leave an `optional` field empty, for a choice that doesn't need it. `message`
-    // replaces the dialog's headline and text, and `note` says what was wrong with the last answer. Answers with
-    // { field: value } and the choice's id, or null when they dismiss it.
+    // they pick from. In a dialog every field is required, since Accept picks the first choice and Decline or Cancel
+    // dismisses it. `message` replaces the dialog's headline and text, and `note` says what was wrong with the last
+    // answer. Answers with { field: value } and the choice's id, or null when they dismiss it.
     async function ask(question, { dialog = false } = {}) {
         if (dialog && elicits()) {
             const properties = {};
-            const required = [];
             for (const field of question.fields ?? []) {
                 properties[field.id] = {
                     type: "string",
                     title: field.label,
                     description: field.description,
                     ...(field.value ? { default: field.value } : {}),
-                    ...(field.optional ? {} : { minLength: 1 }),
+                    minLength: 1,
                 };
-                if (!field.optional) {
-                    required.push(field.id);
-                }
-            }
-            if (question.choices) {
-                properties.choice = {
-                    type: "string",
-                    title: question.headline,
-                    oneOf: question.choices.map((choice) => ({ const: choice.id, title: choice.label })),
-                    default: question.choices[0].id,
-                };
-                required.push("choice");
             }
             const message = question.message ?? `${question.headline}\n\n${question.text}`;
             const answer = await session().ui.elicitation({
                 message: question.note ? `${question.note}\n\n${message}` : message,
-                requestedSchema: { type: "object", properties, required },
+                requestedSchema: { type: "object", properties, required: Object.keys(properties) },
             });
-            return answer.action === "accept" ? { ...answer.content } : null;
+            if (answer.action !== "accept") {
+                return null;
+            }
+            return question.choices ? { ...answer.content, choice: question.choices[0].id } : { ...answer.content };
         }
         return new Promise((resolve) => {
             launch.question = { ...question, resolve };
@@ -204,7 +194,7 @@ export function unbox(getSession) {
     }
 
     // Asks a question with a GitHub organization in it, and again while the answer doesn't name one. Answers the
-    // organization, or null when the user closes the question or picks a choice other than the first.
+    // organization, or null for none: Decline or Cancel in a dialog, Not now in the canvas.
     async function askOrganization(question) {
         for (let attempt = 1; ; attempt++) {
             const asked = await ask({ ...question, id: attempt === 1 ? question.id : `${question.id}-${attempt}` }, { dialog: true });
@@ -1031,7 +1021,7 @@ function signInOf(record) {
 // A store with LSTs gets asked whether to add another. The canvas names the Moderne above the question, and the
 // dialog in its sentence.
 function organizationQuestion(record, stored, given) {
-    const fields = [{ ...organizationField(given), optional: true }];
+    const fields = [organizationField(given)];
     if (stored?.length) {
         const has = `already has LSTs for ${listed(stored)}.`;
         return {

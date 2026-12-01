@@ -1293,7 +1293,7 @@ const fakeConfigures = (dir) => [...fakeLog(dir).matchAll(/configure (\[.*?\])(?
 const installLog = (dir) => (existsSync(join(dir, "cli-home", "dx", "acme-install.log"))
     ? readFileSync(join(dir, "cli-home", "dx", "acme-install.log"), "utf8") : "");
 const elicitations = (dir) => records(dir).filter((r) => r.kind === "elicitation");
-// The fields a dialog asked for, by id, beside its choice when it offered one.
+// The fields a dialog asked for, by id.
 const askedFor = (elicitation) => Object.keys(elicitation?.params?.requestedSchema?.properties ?? {});
 // Whether any of what the agent reads, or the extension logs, holds one of the tokens or the admin's password.
 const leaks = (dir, run) => [JSON.stringify(sends(dir)), JSON.stringify(tools(dir)), run.stderr]
@@ -1322,7 +1322,7 @@ scenarios.unbox = async function () {
         MODERNE_UNBOX_READ_MS: "100",
         ELICIT: JSON.stringify([
             { action: "accept", content: { token: CGP_TOKEN } },
-            { action: "accept", content: { organization: "spring-petclinic", choice: "add" } },
+            { action: "accept", content: { organization: "spring-petclinic" } },
         ]),
         CALL_TOOL_NAME: "moderne_unbox",
         CALL_TOOL: JSON.stringify([{}]),
@@ -1336,10 +1336,10 @@ scenarios.unbox = async function () {
         cgp.calls[0].method === "POST" && cgp.calls.every((c) => c.url === "/dx/instance" && c.auth === `Bearer ${CGP_TOKEN}`),
         cgp.calls);
     check("unbox: the second dialog says what the store has, naming each organization with its host, and asks whether to add another",
-        add?.params?.message === `${host} already has LSTs for ${STORED_SAYS}. Add another GitHub organization?` &&
-        sameJson(askedFor(add), ["organization", "choice"]) && sameJson(add.params.requestedSchema.required, ["choice"]) &&
-        sameJson(add.params.requestedSchema.properties.choice.oneOf,
-            [{ const: "add", title: "Add it" }, { const: "later", title: "Not now" }]), add);
+        add?.params?.message === `${host} already has LSTs for ${STORED_SAYS}. Add another GitHub organization?`, add);
+    check("unbox: that dialog has no choice in it, and requires the organization, which Accept adds",
+        sameJson(askedFor(add), ["organization"]) && sameJson(add.params.requestedSchema.required, ["organization"]) &&
+        add.params.requestedSchema.properties.organization.minLength === 1, add);
     check("unbox: the store is read with the token DX traded for the CGP token",
         dx.calls.some((c) => c.url === REPOS_CSV && c.auth === `Bearer ${DX_TOKEN}`), dx.calls);
     check("unbox: the tool says Moderne is already running, what it has and what builds next",
@@ -1462,7 +1462,7 @@ scenarios.unboxTenantInCanvas = async function () {
         FAKE_TENANT: "https://app.moderne.io",
         ELICIT: JSON.stringify([
             { action: "accept", content: { token: CGP_TOKEN } },
-            { action: "accept", content: { organization: "spring-petclinic", choice: "add" } },
+            { action: "accept", content: { organization: "spring-petclinic" } },
         ]),
         CALL_TOOL_NAME: "moderne_unbox",
         CALL_TOOL: JSON.stringify([{}]),
@@ -1472,7 +1472,7 @@ scenarios.unboxTenantInCanvas = async function () {
     const status = await untilAsked(page, "tenant");
     check("unbox, CLI question: the canvas asks it, though the host has dialogs",
         sameJson(status?.question?.choices?.map((c) => c.id), ["yes", "no"]) &&
-        sameJson(elicitations(dir).map(askedFor), [["token"], ["organization", "choice"]]), { status, records: records(dir).map((r) => r.kind) });
+        sameJson(elicitations(dir).map(askedFor), [["token"], ["organization"]]), { status, records: records(dir).map((r) => r.kind) });
     check("unbox, CLI question: the agent hears that the canvas asks", sends(dir).some((s) =>
         s.options.prompt.includes("canvas asks the user whether the Moderne CLI should use")), sends(dir).map((s) => s.options.prompt));
     check("unbox, CLI question: the page's answer is taken",
@@ -1570,7 +1570,7 @@ scenarios.unboxFailsStarting = async function () {
         MODERNE_UNBOX_READ_MS: "100",
         ELICIT: JSON.stringify([
             { action: "accept", content: { token: CGP_TOKEN } },
-            { action: "accept", content: { organization: "spring-petclinic", choice: "build" } },
+            { action: "accept", content: { organization: "spring-petclinic" } },
         ]),
         CALL_TOOL_NAME: "moderne_unbox",
         CALL_TOOL: JSON.stringify([{}]),
@@ -1604,7 +1604,7 @@ scenarios.unboxDismissed = async function () {
     await run.exited;
 };
 
-// The user chooses not to build an organization now: nothing builds, and the mod on this machine is still pointed at
+// The user declines to build an organization now: nothing builds, and the mod on this machine is still pointed at
 // the Moderne. It is an older DX, one that named itself before CGP started any, so CGP reports no machine and no admin.
 scenarios.unboxNotNow = async function () {
     const dir = prepare("unbox-not-now");
@@ -1614,10 +1614,10 @@ scenarios.unboxNotNow = async function () {
     const run = startExt(dir, {
         MODERNE_DX_CGP_URL: cgp.url,
         MODERNE_UNBOX_READ_MS: "100",
-        // The field keeps the organization filled in, and the user picks Not now.
+        // The user declines, though the agent filled the organization in.
         ELICIT: JSON.stringify([
             { action: "accept", content: { token: CGP_TOKEN } },
-            { action: "accept", content: { organization: "spring-petclinic", choice: "later" } },
+            { action: "decline" },
         ]),
         CALL_TOOL_NAME: "moderne_unbox",
         CALL_TOOL: JSON.stringify([{ organization: "spring-petclinic" }]),
@@ -1627,8 +1627,8 @@ scenarios.unboxNotNow = async function () {
     check("unbox, not now: a store with no LSTs yet gets asked which organization to build, once, with the agent's filled in",
         first?.params?.message === `${new URL(dx.url).host} has no LSTs yet. Which GitHub organization should Moderne build?` &&
         first.params.requestedSchema.properties.organization?.default === "spring-petclinic" &&
-        sameJson(first.params.requestedSchema.properties.choice?.oneOf,
-            [{ const: "build", title: "Build it" }, { const: "later", title: "Not now" }]) && elicitations(dir).length === 2, first);
+        sameJson(askedFor(first), ["organization"]) && sameJson(first.params.requestedSchema.required, ["organization"]) &&
+        first.answer?.action === "decline" && elicitations(dir).length === 2, first);
     check("unbox, not now: the tool says the store has no LSTs, and that no build starts", typeof tools(dir)[0].result === "string" &&
         tools(dir)[0].result.includes("It has no LSTs yet.") && tools(dir)[0].result.includes("so no build starts"), tools(dir)[0]);
     await until(() => sends(dir).some((s) => s.options.prompt.includes("Moderne is up")), 20_000);
@@ -1671,7 +1671,7 @@ scenarios.unboxStarting = async function () {
         FAKE_LOGIN_MS: "1500", // so the canvas shows the CLI's step long enough to be read
         ELICIT: JSON.stringify([
             { action: "accept", content: { token: CGP_TOKEN } },
-            { action: "accept", content: { organization: "spring-petclinic", choice: "build" } },
+            { action: "accept", content: { organization: "spring-petclinic" } },
         ]),
         CALL_TOOL_NAME: "moderne_unbox",
         CALL_TOOL: JSON.stringify([{}]),
@@ -1741,7 +1741,7 @@ scenarios.unboxMachineLast = async function () {
         MODERNE_UNBOX_READ_MS: "100",
         ELICIT: JSON.stringify([
             { action: "accept", content: { token: CGP_TOKEN } },
-            { action: "accept", content: { organization: "spring-petclinic", choice: "build" } },
+            { action: "accept", content: { organization: "spring-petclinic" } },
         ]),
         CALL_TOOL_NAME: "moderne_unbox",
         CALL_TOOL: JSON.stringify([{}]),
@@ -1798,7 +1798,7 @@ scenarios.unboxTenantKept = async function () {
         FAKE_TENANT: "https://app.moderne.io",
         ELICIT: JSON.stringify([
             { action: "accept", content: { token: CGP_TOKEN } },
-            { action: "accept", content: { organization: "spring-petclinic", choice: "add" } },
+            { action: "accept", content: { organization: "spring-petclinic" } },
         ]),
         CALL_TOOL_NAME: "moderne_unbox",
         CALL_TOOL: JSON.stringify([{}]),
@@ -1834,7 +1834,7 @@ scenarios.unboxInstalls = async function () {
         MODERNE_UNBOX_READ_MS: "100",
         ELICIT: JSON.stringify([
             { action: "accept", content: { token: CGP_TOKEN } },
-            { action: "accept", content: { organization: "spring-petclinic", choice: "add" } },
+            { action: "accept", content: { organization: "spring-petclinic" } },
         ]),
         CALL_TOOL_NAME: "moderne_unbox",
         CALL_TOOL: JSON.stringify([{}]),
@@ -1877,7 +1877,7 @@ scenarios.unboxPointFails = async function () {
         FAKE_CONFIGURE_FAIL: "1",
         ELICIT: JSON.stringify([
             { action: "accept", content: { token: CGP_TOKEN } },
-            { action: "accept", content: { organization: "spring-petclinic", choice: "build" } },
+            { action: "accept", content: { organization: "spring-petclinic" } },
         ]),
         CALL_TOOL_NAME: "moderne_unbox",
         CALL_TOOL: JSON.stringify([{}]),
@@ -1928,7 +1928,7 @@ scenarios.unboxAgain = async function () {
         FAKE_TENANT: dx.url,
         FAKE_TENANT_TOKEN: CLI_TOKEN,
         FAKE_PUBLISH_MS: "3000",
-        ELICIT: JSON.stringify([{ action: "accept", content: { organization: "spring-petclinic", choice: "add" } }]),
+        ELICIT: JSON.stringify([{ action: "accept", content: { organization: "spring-petclinic" } }]),
         CALL_TOOL_NAME: "moderne_unbox",
         CALL_TOOL: JSON.stringify([{ organization: "spring-petclinic" }, {}]),
     });
@@ -1936,7 +1936,7 @@ scenarios.unboxAgain = async function () {
     const [first, second] = tools(dir);
     const asked = elicitations(dir);
     check("unbox again: no token is asked, only which organization to add", asked.length === 1 &&
-        sameJson(askedFor(asked[0]), ["organization", "choice"]) &&
+        sameJson(askedFor(asked[0]), ["organization"]) &&
         asked[0].params.requestedSchema.properties.organization.default === "spring-petclinic", asked);
     check("unbox again: the question says what the store has, read with the CLI's own token",
         asked[0]?.params?.message === `${new URL(dx.url).host} already has LSTs for ${STORED_SAYS}. Add another GitHub organization?` &&
@@ -2005,6 +2005,42 @@ scenarios.unboxAgainInCanvas = async function () {
     run.child.kill("SIGTERM");
     await run.exited;
     dx.server.close();
+};
+
+// Decline and Cancel in the dialog both mean no organization now, though the agent filled one in. For a Moderne with
+// no LSTs yet and for one with some, nothing builds. The launch's file stays as it was.
+scenarios.unboxDeclined = async function () {
+    for (const repos of [null, STORED]) {
+        const kind = repos ? "a store with LSTs" : "an empty store";
+        const dir = prepare(`unbox-declined-${repos ? "lsts" : "empty"}`);
+        const dx = await fakeDx(join(dir, "installed.txt"), { repos });
+        unboxedBefore(dir, dx);
+        const before = readFileSync(launchFile(dir), "utf8");
+        const run = startExt(dir, {
+            MODERNE_DX_CGP_URL: "http://127.0.0.1:9",
+            MODERNE_UNBOX_READ_MS: "100",
+            FAKE_TENANT: dx.url,
+            FAKE_TENANT_TOKEN: CLI_TOKEN,
+            ELICIT: JSON.stringify([{ action: "decline" }, { action: "cancel" }]),
+            CALL_TOOL_NAME: "moderne_unbox",
+            CALL_TOOL: JSON.stringify([{ organization: "spring-petclinic" }, { organization: "spring-petclinic" }]),
+        });
+        await until(() => tools(dir).length === 2, 15_000);
+        await sleep(500); // time for a build to show, if one started
+        const asked = elicitations(dir);
+        const question = repos ? "Add another GitHub organization?" : "Which GitHub organization should Moderne build?";
+        check(`unbox declined, ${kind}: each dialog asks for the organization alone, and the user declines one and cancels the other`,
+            sameJson(asked.map((e) => e.answer.action), ["decline", "cancel"]) && asked.every((e) => e.params.message.endsWith(question) &&
+                sameJson(askedFor(e), ["organization"]) && sameJson(e.params.requestedSchema.required, ["organization"])), asked);
+        const nothing = `The user chose not to add a GitHub organization to Moderne at ${dx.url} now, so nothing was built.`;
+        check(`unbox declined, ${kind}: Decline and Cancel each build nothing, and the agent hears so`,
+            tools(dir).length === 2 && tools(dir).every((t) => t.result === nothing) && fakePublishes(dir).length === 0 &&
+            rpcOpens(dir, "moderne-code-graph").length === 0, { tools: tools(dir), log: fakeLog(dir) });
+        check(`unbox declined, ${kind}: the launch's file keeps what it had`, readFileSync(launchFile(dir), "utf8") === before);
+        run.child.kill("SIGTERM");
+        await run.exited;
+        dx.server.close();
+    }
 };
 
 scenarios.codeGraphNext = async function () {
