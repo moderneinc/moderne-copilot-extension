@@ -6,7 +6,8 @@
 // page's script, and the Node reader that streams the run from code-graph.db to the page.
 //
 // When moderne_unbox started the build, the canvas also names the Moderne it publishes to. Once the
-// build ends, it offers to open that Moderne, and a few mod copilot chat sessions to start on it. For a
+// build ends, it offers to open that Moderne, and a few mod copilot chat sessions to start on it. A pick starts
+// the session as moderne_start_session does, in a terminal of its own. For a
 // Moderne with an admin user, it copies the password too. Each GitHub organization added to that Moderne
 // builds in the same folder, so the canvas draws each in turn.
 //
@@ -37,9 +38,10 @@ const SESSIONS = [
 
 /**
  * The canvas, for joinSession. `log` writes a line to the extension's log. `getSession` answers the
- * joined session, and `launchOf` the Moderne that moderne_unbox unboxed under a name.
+ * joined session, and `launchOf` the Moderne that moderne_unbox unboxed under a name. `startSession`
+ * starts a session as moderne_start_session does.
  */
-export function codeGraphCanvas(log, { getSession = () => null, launchOf = () => null } = {}) {
+export function codeGraphCanvas(log, { getSession = () => null, launchOf = () => null, startSession = null } = {}) {
     const panels = new Map(); // canvas instanceId -> the working set it shows
     const views = new Map(); // working set -> its server, once it listens
     const moderneOf = new Map(); // working set -> the name of the Moderne its build publishes to
@@ -57,22 +59,22 @@ export function codeGraphCanvas(log, { getSession = () => null, launchOf = () =>
         }, () => {});
     };
 
-    // Hands the session the user picked to the agent, which helps them start it. Its goal names the organization
-    // of the Moderne's latest build, the one the canvas drew.
+    // Starts the session the user picked on the Moderne's working set, and tells the agent how that went. Its goal
+    // names the organization of the Moderne's latest build, the one the canvas drew.
     function pick(workingSet, id) {
-        const moderne = launchOf(moderneOf.get(workingSet));
+        const name = moderneOf.get(workingSet);
+        const moderne = launchOf(name);
         const choice = SESSIONS.find((s) => s.id === id);
-        if (!moderne?.organization || !choice) {
+        if (!moderne?.organization || !choice || !startSession) {
             return false;
         }
         const goal = choice.goal(moderne.organization);
-        getSession()?.send({
-            prompt: `[Moderne] From the code graph canvas, the user picked a mod copilot chat session: "${goal}" ` +
-                `It works against Moderne at ${moderne.url}. Help them start it. In a terminal on this machine it is ` +
-                `mod copilot chat ${workingSet} --prompt "${goal}". The moderne-sessions skill covers machines of their own. ` +
-                "Ask which they want.",
-            source: "system",
-        }).catch((e) => log(`could not hand the session to the agent: ${e.message}`));
+        const tell = (prompt) => getSession()?.send({ prompt: `[Moderne] ${prompt}`, source: "system" })
+            .catch((e) => log(`could not tell the agent: ${e.message}`));
+        startSession({ goal, workingSet, moderne: name }).then((answer) => {
+            const said = typeof answer === "string" ? answer : answer?.textResultForLlm;
+            tell(`From the code graph canvas, the user started a Moderne session: "${goal}"\n${said}`);
+        }, (e) => log(`could not start the session: ${e.stack || e}`));
         return true;
     }
 

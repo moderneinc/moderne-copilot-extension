@@ -1,11 +1,13 @@
 ---
 name: moderne-sessions
-description: Set up long-lived mod copilot chat sessions on machines the user's team runs, and write a guide teammates can follow to start their own. Covers a container image with Copilot CLI and the Moderne CLI, the tokens it needs, and keeping a session alive. Use when the user wants mod copilot chat sessions to run remotely, unattended, for a long time, or for their whole team.
+description: Set up long-lived mod copilot chat sessions on machines the user's team runs, and write a guide teammates can follow to start their own. Covers a container image with Copilot CLI and the Moderne CLI, the tokens it needs, and keeping a session alive. Use when the user wants mod copilot chat sessions to run remotely, unattended, for a long time, or for their whole team. For a session on this machine, use the moderne_start_session tool instead.
 ---
 
 # Long-lived mod copilot chat sessions
 
 A `mod copilot chat` session is Copilot driving Moderne toward one goal, such as "upgrade every repository to Java 25". A session for a large goal runs for hours or days. Its passes come back with `/every`. So it belongs on a machine that stays up, not on a laptop that sleeps.
+
+For a session on this machine, call `moderne_start_session`, even one that repeats, such as "every 6 hours". It starts `mod copilot chat` in a terminal of its own, and the Copilot app can show it. Never use Copilot's own child sessions or scheduled tasks for a Moderne session. This skill is for sessions that must outlive this laptop.
 
 Every team runs long-lived machines its own way: Kubernetes, ECS, Azure Container Apps, Codespaces, plain VMs. Moderne uses devpods. This skill helps the user make a container image for their way, and a guide their teammates can follow.
 

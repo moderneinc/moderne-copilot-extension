@@ -6,6 +6,7 @@ This extension unboxes a Moderne for a GitHub organization, and connects a GitHu
 - **`moderne-unbox` canvas.** The Moderne mark breathes while a Moderne comes up, with what is happening now below it.
 - **`moderne-sessions` and `moderne-fresh-lsts` skills.** Long-lived `mod copilot chat` sessions on the team's own machines, with a container image and a guide for teammates. Keeping the LSTs fresh, on a schedule with `/every` or on every push with GitHub Actions.
 - **Messages.** Agents working on a changeset message each other with `mod agent send`. The extension hands the session each message sent to it, as a user message.
+- **`moderne_start_session` tool.** Starts a long-lived `mod copilot chat` session on this machine toward one goal, in a terminal of its own. With `every`, such as `6h`, its first pass runs at once and it repeats on that interval. See [Start a session](#start-a-session).
 - **`moderne_attach` tool.** Attaches the session to a changeset by running `mod agent attach`, and returns the session's address. Other agents send messages to that address. The answer also says how to read the changeset and its message boards with `mod graphql`.
 - **`moderne-changeset` canvas.** Shows a changeset and the changesets under it, with a column for each agent marking the changesets it works on, who is watching from Copilot, and the data tables and commit jobs, read with `mod graphql`.
 - **`moderne-code-graph` canvas.** Draws the code that `mod build --code-graph` parses in a working set, in 3D, while it parses it. It shows the working set's latest build, and the next one once it starts. It takes the working set's folder as an absolute path, and reads the build's `code-graph.db` itself, with no `mod` process. The drawing is [@moderneinc/code-graph](https://github.com/moderneinc/moderne-code-graph). The two files the canvas needs from it are in `extensions/moderne/vendor/`, and `node scripts/vendor-code-graph.mjs <package folder>` replaces them with a newer build.
@@ -76,6 +77,17 @@ printf '%s\n' '<CLI token>' | MODERNE_CLI_HOME=<folder> mod config moderne login
 ```
 
 Unboxing then keeps that sign-in, since the store takes its token.
+
+## Start a session
+
+`moderne_start_session` takes a `goal`, and `every` for a session that repeats. It starts `mod copilot chat <working set> --prompt @<file>` on this machine. The working set and the CLI profile are those of the Moderne that `moderne_unbox` set up last, or of the one named in `moderne`. `workingSet` names another folder. The code graph canvas's session buttons start a session the same way.
+
+- **Where it runs.** A new cmux tab when the extension runs inside cmux. Else a new Ghostty window, or a Terminal window, on macOS. A new Windows Terminal or console window on Windows. On Linux, the terminal in `TERMINAL`, or the first one found. `MODERNE_TERMINAL` names another program, which gets the session's script as its one argument.
+- **How it repeats.** Copilot CLI runs `--prompt "/every 6h <goal>"` as the slash command, but its first pass then waits 6 hours. So the prompt asks the session to call Copilot CLI's `manage_schedule` tool first, then do its first pass at once.
+- **Its changeset.** The extension names the changeset in `MOD_PARENT_CHANGESET`, where `mod copilot chat` files what its agent makes. It opens the `moderne-changeset` canvas on it, so each pass shows there as it comes.
+- **Watching it in the Copilot app.** The app shows a Copilot CLI session once Settings → Sessions → Show Copilot CLI Sessions is on and its folder is added under Sessions. The answer says so once. It leaves out the folder when the app's own database lists it already. The setting can't be read from outside the app.
+
+Each session's prompt and script are in `agent/started/<changeset>/` under the Moderne CLI's home.
 
 ## Install
 

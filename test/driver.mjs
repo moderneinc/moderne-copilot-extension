@@ -290,8 +290,8 @@ scenarios.nothingWithoutInbox = async function () {
     const run = startExt(dir, {});
     await sleep(800);
     const join_ = records(dir).find((r) => r.kind === "join");
-    check("idle: registers two tools, moderne_attach and moderne_unbox",
-        sameJson(join_?.tools.map((t) => t.name), ["moderne_attach", "moderne_unbox"]), join_);
+    check("idle: registers three tools, moderne_attach, moderne_unbox and moderne_start_session",
+        sameJson(join_?.tools.map((t) => t.name), ["moderne_attach", "moderne_unbox", "moderne_start_session"]), join_);
     check("idle: no hooks or other session config", JSON.stringify(join_?.configKeys) === JSON.stringify(["tools", "canvases"]), join_?.configKeys);
     check("idle: no tool skips permission", join_?.tools.every((t) => t.skipPermission === undefined), join_?.tools);
     console.log(`      (tool: ${JSON.stringify(join_?.tools[0])})`);
@@ -867,7 +867,7 @@ scenarios.canvasServe = async function () {
         declared.id === "moderne-changeset" && declared.displayName === "Moderne changeset" &&
         JSON.stringify(declared.inputSchema.required) === '["changeset"]' && !declared.actions, declared);
     console.log(`      (description: ${JSON.stringify(declared.description)})`);
-    check("canvas: still only the two tools", records(dir).find((r) => r.kind === "join").tools.length === 2);
+    check("canvas: still only the three tools", records(dir).find((r) => r.kind === "join").tools.length === 3);
     const urls = opens(dir).map((r) => r.result.url);
     check("canvas: open answers a loopback URL with a token path", /^http:\/\/127\.0\.0\.1:\d+\/[\w-]{43}\/$/.test(urls[0]), urls[0]);
     check("canvas: opening again, by id or moderne:// form, from any panel, answers the same URL", urls.length === 3 && new Set(urls).size === 1, urls);
@@ -2637,8 +2637,10 @@ scenarios.codeGraphNext = async function () {
     const opened = join(dir, "opened.txt");
     const browser = join(dir, WINDOWS ? "browser.cmd" : "browser");
     writeFileSync(browser, WINDOWS ? `@echo %1> "${opened}"\r\n` : `#!/bin/sh\nprintf '%s' "$1" > '${opened}'\n`, { mode: 0o755 });
+    const terminal = fakeTerminal(dir);
     const run = startExt(dir, {
         BROWSER: browser,
+        MODERNE_TERMINAL: terminal.file,
         CANVAS_OPS: JSON.stringify([
             { canvas: "moderne-code-graph", open: { instanceId: "a", input: { workingSet, moderne: "acme" } } },
             { wait: 60000 },
@@ -2655,10 +2657,15 @@ scenarios.codeGraphNext = async function () {
         (await get(url)).body.includes(">Copy the admin password</button>"), moderne);
     check("code graph next: a pick from another origin is refused", (await post(url + "session?id=java", undefined, { origin: "http://evil.example" })).status === 404);
     check("code graph next: a pick from the page is taken", (await post(url + "session?id=java", undefined, { origin })).status === 204);
-    await until(() => sends(dir).length === 1);
+    await until(() => sends(dir).length === 1, WAIT);
+    const chat = chats(dir)[0];
+    check("code graph next: the pick starts mod copilot chat on the working set, with the goal, in a terminal of its own",
+        chat?.cwd === workingSet && chat.args[2] === workingSet && chat.prompt === "Upgrade every spring-petclinic repository to Java 25, with a pull request for each repository." &&
+        existsSync(terminal.log), { chat, log: fakeLog(dir) });
     const prompt = sends(dir)[0]?.options.prompt ?? "";
-    check("code graph next: the agent gets the goal and the command that starts it, and never the password",
-        prompt.includes("Upgrade every spring-petclinic repository to Java 25") && prompt.includes(`mod copilot chat ${workingSet}`) &&
+    check("code graph next: the agent hears that the session started and where, and never the password",
+        prompt.startsWith("[Moderne] From the code graph canvas, the user started a Moderne session: \"Upgrade every spring-petclinic " +
+            "repository to Java 25, with a pull request for each repository.\"\nThe Moderne session started in a new terminal from ") && prompt.includes(`changeset ${chat?.parent}`) &&
         !prompt.includes("pw-acme-123"), prompt);
     check("code graph next: Open Moderne opens the Moderne's own address", (await post(url + "open", undefined, { origin })).status === 204);
     await until(() => existsSync(opened));
@@ -2671,6 +2678,154 @@ scenarios.codeGraphNext = async function () {
         github?.url === "https://acme.moderne.io" && github.admin === null, github);
     run.child.kill("SIGTERM");
     await run.exited;
+};
+
+// --- starting a session -------------------------------------------------------------------------
+
+// A terminal launcher that writes the arguments it gets to `log`, then runs the script it was given, as a terminal would.
+function fakeTerminal(dir) {
+    const log = join(dir, "terminal-args.txt");
+    const file = join(dir, WINDOWS ? "terminal.cmd" : "terminal");
+    writeFileSync(file, WINDOWS ? `@echo %*> "${log}"\r\n@call %1\r\n` : `#!/bin/sh\nprintf '%s\\n' "$@" > '${log}'\n/bin/sh "$1"\n`,
+        { mode: 0o755 });
+    return { file, log };
+}
+
+// Each mod copilot chat the stand-in mod ran, with the folder it ran in, its changeset, its profile and its prompt.
+const chats = (dir) => [...fakeLog(dir).matchAll(/copilot chat (\[.*?\]) cwd=("[^\n]*?") parent=(\S+) profile=(\S+) inbox=(\S+) prompt=(".*")$/gm)]
+    .map((m) => ({ args: JSON.parse(m[1]), cwd: JSON.parse(m[2]), parent: m[3], profile: m[4], inbox: m[5], prompt: JSON.parse(m[6]).trim() }));
+const CHANGESET_ID = /^\d{14}-[0-9A-Za-z]{5}$/;
+
+// The Copilot app's database, with a folder of its own listed under Sessions.
+async function copilotApp(home, folders) {
+    mkdirSync(home, { recursive: true });
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(join(home, "data.db"));
+    db.exec("CREATE TABLE projects (id TEXT PRIMARY KEY, name TEXT NOT NULL, main_repo_path TEXT NOT NULL UNIQUE)");
+    folders.forEach((folder, i) => db.prepare("INSERT INTO projects VALUES (?, ?, ?)").run(`p${i}`, `project ${i}`, folder));
+    db.close();
+    writeFileSync(join(home, "config.json"), `// managed automatically\n${JSON.stringify({ trustedFolders: [join(home, "elsewhere")] })}\n`);
+}
+
+// moderne_start_session: the goal and interval reach mod copilot chat in a terminal of its own, on the working set and in the
+// profile of the Moderne that moderne_unbox set up. The answer says where, how to watch it, and which changeset it fills.
+scenarios.startSession = async function () {
+    const dir = prepare("start-session");
+    const workingSet = join(dir, "home", "moderne", "acme");
+    const other = join(dir, "home", "moderne", "other");
+    mkdirSync(workingSet, { recursive: true });
+    mkdirSync(other, { recursive: true });
+    mkdirSync(join(dir, "cli-home", "dx"), { recursive: true });
+    writeFileSync(launchFile(dir), JSON.stringify({ name: "acme", url: "https://acme.moderne.io", profile: "acme.moderne.io",
+        workingSet, startedAt: "2026-11-30T10:00:00.000Z", organizations: ["spring-petclinic"], steps: {} }));
+    const copilotHome = join(dir, "copilot-home");
+    await copilotApp(copilotHome, [other]);
+    const inbox = join(dir, "inbox");
+    mkdirSync(inbox);
+    const terminal = fakeTerminal(dir);
+    const goal = "Watch the spring-petclinic repositories for vulnerabilities and fix what you find.";
+    const run = startExt(dir, {
+        MODERNE_TERMINAL: terminal.file,
+        COPILOT_HOME: copilotHome,
+        MOD_AGENT_INBOX: inbox,
+        CALL_TOOL_NAME: "moderne_start_session",
+        CALL_TOOL: JSON.stringify([
+            { goal, every: "every 6 hours" },
+            { goal, every: "now and then" },
+            { goal: "Upgrade every repository to Java 25.", workingSet: other },
+            { goal: "Something", moderne: "nobody" },
+            { goal: "Something", workingSet: "relative/folder" },
+        ]),
+    });
+    await until(() => tools(dir).length === 5, WAIT);
+    const [first, badInterval, second, noModerne, relative] = tools(dir);
+    const [chat, chat2] = chats(dir);
+    check("start session: mod copilot chat runs in the working set, with the prompt from a file",
+        chat?.cwd === workingSet && sameJson(chat.args.slice(0, 4), ["copilot", "chat", workingSet, "--prompt"]) &&
+        chat.args[4].startsWith("@") && chat.args.length === 5, { chat, log: fakeLog(dir) });
+    check("start session: in the profile of the Moderne moderne_unbox set up, filing under a changeset of its own",
+        chat?.profile === "acme.moderne.io" && CHANGESET_ID.test(chat.parent), chat);
+    check("start session: the chat's environment from this Copilot stays behind", chat?.inbox === "none", chat);
+    check("start session: the goal and the interval reach the session, which schedules itself and does its first pass now",
+        chat?.prompt === `${goal}\n\nThis session repeats every 6h. First call manage_schedule with action "create", interval "6h" ` +
+            `and this prompt:\n\n${goal}\n\nThen do the first pass now. Each pass picks up where the last one stopped.`, chat?.prompt);
+    const terminalArgs = existsSync(terminal.log) ? readFileSync(terminal.log, "utf8").trim() : "";
+    check("start session: the terminal launcher gets the session's script", /start\.(sh|cmd)"?$/.test(terminalArgs), terminalArgs);
+    const answer = first?.result ?? "";
+    console.log(`      (answer: ${JSON.stringify(answer)})`);
+    check("start session: the answer says where it started, in which folder and profile, and when it runs",
+        answer.startsWith(`The Moderne session started in a new terminal from ${terminal.file} on this machine. It runs mod copilot chat ` +
+            `in ${workingSet} with the Moderne CLI profile acme.moderne.io.\nIts first pass runs now. It then runs again every 6h.`), answer);
+    check("start session: the answer says Copilot asks to trust the folder first",
+        answer.includes(`Copilot first asks in that window whether to trust ${workingSet}.`), answer);
+    check("start session: the answer names the changeset its passes fill, and the canvas the extension opened on it",
+        answer.includes(`files its work under changeset ${chat?.parent} in Moderne. Its passes show in the moderne-changeset canvas`) &&
+        answer.includes("That canvas is open now."), answer);
+    const opened = rpcOpens(dir, "moderne-changeset");
+    check("start session: the changeset canvas opens on the session's changeset", opened.length >= 1 &&
+        opened[0].input?.changeset === chat?.parent, opened);
+    check("start session: the answer gives the two steps to watch it in the Copilot app",
+        answer.includes("- Turn on Settings → Sessions → Show Copilot CLI Sessions.") &&
+        answer.includes(`- Click + next to Sessions, choose Local folder or repository, and pick ${workingSet}.`), answer);
+    check("start session: the answer steers away from Copilot's own child sessions and scheduled tasks",
+        answer.endsWith("Don't start a Copilot child session or a scheduled task for this goal as well."), answer);
+    check("start session: an interval it can't read is a failure, and starts nothing",
+        failedWith(badInterval, "Couldn't start the session", "\"now and then\" is not an interval, such as 6h, 30m or 1d.") &&
+        chats(dir).length === 2, badInterval);
+    const answer2 = second?.result ?? "";
+    check("start session: a session that runs once gets the goal alone, in the working set the agent named",
+        chat2?.cwd === other && chat2.prompt === "Upgrade every repository to Java 25." && chat2.profile === "none" &&
+        chat2.parent !== chat?.parent && answer2.includes("It works on its goal now."), { chat2, answer2 });
+    check("start session: the steps are told once, and not for a folder the Copilot app lists already",
+        !answer2.includes("Show Copilot CLI Sessions") && !answer2.includes("Local folder or repository") &&
+        answer2.includes(`The session shows in the Copilot app under Sessions, in ${other}.`), answer2);
+    check("start session: a Moderne that wasn't unboxed is a failure",
+        failedWith(noModerne, "Couldn't start the session", "No Moderne named \"nobody\" was unboxed on this machine."), noModerne);
+    check("start session: a relative working set is a failure",
+        failedWith(relative, "Couldn't start the session",
+            "\"relative/folder\" is not an absolute path. Give the working set's folder, such as /home/me/repos."), relative);
+    run.child.kill("SIGTERM");
+    await run.exited;
+};
+
+// The terminal each platform opens for a session.
+scenarios.terminalCommands = async function () {
+    const { terminalFor } = await import(pathToFileURL(join(SRC, "terminal.mjs")).href);
+    const session = { script: "/m/start.sh", folder: "/w", title: "Moderne: watch" };
+    const on = (platform, env, files = []) => terminalFor(platform === "win32" ? { ...session, script: "C:\\m\\start.cmd", folder: "C:\\w" } : session,
+        { platform, env, home: "/home/me", exists: (path) => files.includes(path) });
+    const cmux = on("darwin", { CMUX_SOCKET_PATH: "/s", CMUX_WORKSPACE_ID: "ws-1", CMUX_BUNDLED_CLI_PATH: "/c/cmux" },
+        ["/c/cmux", "/Applications/Ghostty.app/Contents/Info.plist"]);
+    check("terminal: inside cmux, a new tab in its workspace runs the script", sameJson(cmux, { where: "a new cmux tab in this workspace",
+        command: "/c/cmux", args: ["new-surface", "--type", "terminal", "--workspace", "ws-1", "--working-directory", "/w",
+            "--command", "'/bin/sh' '/m/start.sh'", "--focus", "false"] }), cmux);
+    const ghostty = on("darwin", {}, ["/Applications/Ghostty.app/Contents/Info.plist"]);
+    check("terminal: on macOS with Ghostty, a new Ghostty window", sameJson(ghostty, { where: "a new Ghostty window", command: "open",
+        args: ["-na", "/Applications/Ghostty.app", "--args", "--working-directory=/w", "-e", "/bin/sh", "/m/start.sh"] }), ghostty);
+    const mine = on("darwin", {}, ["/home/me/Applications/Ghostty.app/Contents/Info.plist"]);
+    check("terminal: Ghostty in the user's own Applications counts", mine?.args[1] === "/home/me/Applications/Ghostty.app", mine);
+    const plain = on("darwin", { CMUX_SOCKET_PATH: "/s" }, []);
+    check("terminal: on macOS without Ghostty, a new Terminal window", sameJson(plain, { where: "a new Terminal window", command: "open",
+        args: ["-a", "Terminal", "/m/start.sh"] }), plain);
+    const wt = on("win32", { PATH: "C:\\bin;C:\\tools", LOCALAPPDATA: "C:\\L" }, [join("C:\\tools", "wt.exe")]);
+    check("terminal: on Windows, a new Windows Terminal window", wt?.where === "a new Windows Terminal window" &&
+        wt.command === join("C:\\tools", "wt.exe") && sameJson(wt.args, ["-w", "new", "new-tab", "--title", "Moderne: watch", "-d", "C:\\w",
+            "cmd.exe", "/k", "C:\\m\\start.cmd"]), wt);
+    const console_ = on("win32", { PATH: "C:\\bin", ComSpec: "C:\\Windows\\cmd.exe" }, []);
+    check("terminal: on Windows without Windows Terminal, a new console window", sameJson(console_, { where: "a new console window",
+        command: "C:\\Windows\\cmd.exe", verbatim: true,
+        args: ['/d /s /c "start "Moderne: watch" /d "C:\\w" cmd.exe /k "C:\\m\\start.cmd""'] }), console_);
+    const first = on("linux", { PATH: "/usr/local/bin:/usr/bin" }, ["/usr/bin/konsole", "/usr/bin/xterm"]);
+    check("terminal: on Linux, the first terminal found", sameJson(first, { where: "a new konsole window", command: "/usr/bin/konsole",
+        args: ["-e", "/bin/sh", "/m/start.sh"] }), first);
+    const gnome = on("linux", { PATH: "/usr/bin" }, ["/usr/bin/gnome-terminal"]);
+    check("terminal: gnome-terminal takes the command after --", sameJson(gnome?.args, ["--", "/bin/sh", "/m/start.sh"]), gnome);
+    const own = on("linux", { PATH: "/usr/bin", TERMINAL: "kitty" }, ["/usr/bin/kitty", "/usr/bin/xterm"]);
+    check("terminal: on Linux, TERMINAL comes first", own?.command === "/usr/bin/kitty" && sameJson(own.args, ["-e", "/bin/sh", "/m/start.sh"]), own);
+    check("terminal: on Linux with no terminal, none", on("linux", { PATH: "/usr/bin" }, []) === null);
+    const set = on("darwin", { MODERNE_TERMINAL: "/x/term", CMUX_SOCKET_PATH: "/s", CMUX_WORKSPACE_ID: "w" }, ["/x/term"]);
+    check("terminal: MODERNE_TERMINAL wins, with the script as its one argument", sameJson(set, { where: "a new terminal from /x/term",
+        command: "/x/term", args: ["/m/start.sh"] }), set);
 };
 
 // test/stand-in.mjs, which the README's try-out runs: its CGP in each mode, and its store joining what a CLI writes
