@@ -110,44 +110,79 @@ if (args[0] === "publish") {
     return;
 }
 
-// `mod config moderne show` names FAKE_TENANT, if set. `mod config get tenant.authorization --reveal` prints
-// FAKE_TENANT_TOKEN, if set.
+// The CLI's settings, which the config commands below read and write: its tenant, its token and where it publishes
+// LSTs. They are kept in FAKE_MOD_STATE, a JSON file, when it is set. FAKE_TENANT and FAKE_TENANT_TOKEN are the
+// tenant and the token before any command changes them.
+const stateFile = process.env.FAKE_MOD_STATE;
+const state = { tenant: process.env.FAKE_TENANT || null, token: process.env.FAKE_TENANT_TOKEN || null, lsts: [],
+    ...(stateFile && fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : {}) };
+const saveState = () => stateFile && fs.writeFileSync(stateFile, JSON.stringify(state));
+
+// `mod config moderne show` names the tenant. `mod config get tenant.authorization --reveal` prints the token.
 if (args[0] === "config" && args[1] === "moderne" && args[2] === "show") {
     log("config moderne show");
-    process.stdout.write(process.env.FAKE_TENANT ? `Moderne CLI is directed to ${process.env.FAKE_TENANT}\n` : "No tenant is configured.\n");
+    process.stdout.write(state.tenant ? `Moderne CLI is directed to ${state.tenant}\n` : "No tenant is configured.\n");
     process.exit(0);
 }
 if (args[0] === "config" && args[1] === "get" && args[2] === "tenant.authorization") {
     log("config get tenant.authorization");
-    if (!process.env.FAKE_TENANT_TOKEN) {
+    if (!state.token) {
         process.exit(1);
     }
-    process.stdout.write(`Bearer ${process.env.FAKE_TENANT_TOKEN}\n`);
+    process.stdout.write(`Bearer ${state.token}\n`);
     process.exit(0);
 }
 
-// `mod config moderne edit <url>`, `mod config moderne login -y --with-token` and
-// `mod config lsts artifacts maven add <url>`, as DX's installer runs them. Each logs its arguments. login also logs
-// what it read on stdin, and the names of the variables in its environment that hold that token. It answers after
-// FAKE_LOGIN_MS (default 0). FAKE_CONFIGURE_FAIL=1 fails each of them with exit 1, as mod does.
-const configures = args[0] === "config" && ((args[1] === "moderne" && ["edit", "login"].includes(args[2])) ||
-    (args[1] === "lsts" && args[2] === "artifacts" && args[3] === "maven" && args[4] === "add"));
-if (configures) {
-    let input = "";
-    process.stdin.on("data", (d) => (input += d));
-    process.stdin.on("end", () => setTimeout(() => {
-        const token = input.trim();
-        const inEnv = Object.keys(process.env).filter((name) => token && process.env[name].includes(token));
-        log(`configure ${JSON.stringify(args)}` + (args[2] === "login" ? ` stdin=${JSON.stringify(input)} inEnv=${JSON.stringify(inEnv)}` : ""));
-        if (process.env.FAKE_CONFIGURE_FAIL) {
-            process.stderr.write(args[2] === "login" ? "The token was not accepted.\n" : `fake mod: ${args[2]} ${args.at(-1)} failed\n`);
-            process.exit(1);
-        }
-        process.stdout.write(args[2] === "edit" ? `Configuring tenant ${args[3]}\n`
-            : args[2] === "login" ? "Logging in to tenant\n" : `LSTs go to ${args.at(-1)}\n`);
+// `mod config moderne edit <url>` makes the URL the tenant, with no token, as mod does. `mod config lsts artifacts
+// maven add <url>` adds where LSTs go, and `show` lists them as mod does. Each change logs a configure line.
+if (args[0] === "config" && args[1] === "moderne" && args[2] === "edit") {
+    log(`configure ${JSON.stringify(args)}`);
+    Object.assign(state, { tenant: args[3], token: null });
+    saveState();
+    process.stdout.write(`Configuring tenant ${args[3]}\n`);
+    process.exit(0);
+}
+if (args[0] === "config" && args[1] === "lsts" && args[2] === "artifacts" && args[3] === "maven") {
+    if (args[4] === "add") {
+        log(`configure ${JSON.stringify(args)}`);
+        state.lsts = [...state.lsts.filter((url) => url !== args[5]), args[5]];
+        saveState();
+        process.stdout.write(`Configuring Maven artifact repository LST source ${args[5]}\n`);
         process.exit(0);
-    }, args[2] === "login" ? Number(process.env.FAKE_LOGIN_MS || 0) : 0));
-    process.stdin.resume();
+    }
+    log("lsts show");
+    process.stdout.write("Retrieving the configured Maven artifact repository LST source\n" + (state.lsts.length
+        ? `Artifacts are published to:\n${state.lsts.map((url) => `  ${url}\n`).join("")}`
+        : "There is no currently configured Maven artifact repository LST source.\n"));
+    process.exit(0);
+}
+
+// `mod config moderne login -y --device-code`, as mod runs it with no terminal: it prints the page to open and the
+// code to enter there. After FAKE_LOGIN_MS (default 0) the user has signed in, so it keeps the token FAKE_LOGIN_TOKEN
+// (default mat-fake-login) and exits 0. With FAKE_LOGIN_FAIL it prints mod's failure report for a code that
+// expired, and exits 255. FAKE_DEVICE_URL is the page (default https://login.acme.example/auth/realms/acme/device),
+// and FAKE_USER_CODE the code (default WDJB-MJHT). The configure line it logs names the tenant it signs in to.
+if (args[0] === "config" && args[1] === "moderne" && args[2] === "login") {
+    log(`configure ${JSON.stringify(args)} tenant=${state.tenant}`);
+    if (!state.tenant) {
+        process.stderr.write("Moderne API configuration not found. The API must be configured before logging-in.\n");
+        process.exit(255);
+    }
+    process.stdout.write("Open the following URL in a browser on any device:\n" +
+        `  ${process.env.FAKE_DEVICE_URL || "https://login.acme.example/auth/realms/acme/device"}\n` +
+        `and enter the code: ${process.env.FAKE_USER_CODE || "WDJB-MJHT"}\n\nWaiting for authorization. The code expires in 10m.\n`);
+    setTimeout(() => {
+        if (process.env.FAKE_LOGIN_FAIL) {
+            process.stderr.write("\nFAILURE: mod failed with an exception\n\n* Cause:\nThe code expired before the authorization " +
+                "was completed\n\n* What went wrong:\nLogin failed\n\nMOD FAILED in (10m 1s)\n");
+            process.exit(255);
+        }
+        state.token = process.env.FAKE_LOGIN_TOKEN || "mat-fake-login";
+        saveState();
+        log("login made a token");
+        process.stdout.write("\nLogin successful, the token is valid for 30d, until 2026-12-31T00:00:00Z\n\nLogging in to tenant\n");
+        process.exit(0);
+    }, Number(process.env.FAKE_LOGIN_MS || 0));
     return;
 }
 

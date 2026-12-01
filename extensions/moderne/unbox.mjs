@@ -2,23 +2,23 @@
 //
 // The tool asks the user for their Code Genome Project token, in the host's own dialog or, where the host has
 // none, in the canvas. It asks CGP for the Moderne DX of that token. CGP starts one the first time a customer's
-// token asks, or answers with the one they have. It reads which GitHub organizations the LSTs in the DX's store
-// come from. Then it asks whether to add another organization, or which one to build when the store has none.
-// Then this follows the DX until it is ready and sets up the Moderne CLI for it, signed in with a token the DX
-// trades for its CGP token. A mod already on this machine is pointed at the DX, as DX's installer does once it has
-// installed one. Where there is none, DX's installer runs: `curl <url>/cli | bash`. Then it starts
-// `mod publish --sync-csv github://github.com/<org> --organization <org> --code-graph` and opens the code graph
-// canvas on it. The agent hears about each of those steps in a message, so it can talk to the user while they
-// happen.
+// token asks, or answers with the one they have. Then this follows the DX until it is ready and sets up the Moderne
+// CLI for it. A mod already on this machine is used. Where there is none, DX's installer runs: `curl <url>/cli |
+// bash`. The CLI signs in with its own login, `mod config moderne login --device-code`, which makes a personal
+// access token in the user's name. The canvas shows its code and opens its sign-in page. Each login makes a new
+// token, so a CLI whose sign-in still works keeps it. Then the canvas asks which GitHub organization to build,
+// saying what the DX's store has. Then it starts `mod publish --sync-csv github://github.com/<org> --organization
+// <org> --code-graph` and opens the code graph canvas on it. The agent hears about each of those steps in a message,
+// so it can talk to the user while they happen.
 //
 // Once the CLI is signed in to a Moderne this machine unboxed, calling the tool again needs no token and no CGP.
 // It asks which organization to add, and builds it with the CLI's own token. Every organization builds in the
 // same folder, since --sync-csv clones and deletes one repository at a time. DX keeps the other organizations'
 // rows in its store's repos.csv, so --organization builds only the one added.
 //
-// The CGP token never reaches the agent. It is kept in the launch's file, which only its owner can read, until
-// the CLI is set up. People sign in to a DX that CGP starts now with their GitHub account. One it started before
-// has an admin user. Its password stays in that file and the canvases.
+// The CGP token is only for CGP, and never reaches the agent. It is kept in the launch's file, which only its owner
+// can read, until the DX is ready. People sign in to a DX that CGP starts now with their GitHub account. One it
+// started before has an admin user. Its password stays in that file and the canvases.
 //
 // The canvas is served like the others: loopback, a random token at the start of each path, and a Host header
 // that must name the server. It answers GET, and POST only for the user's answers, from its own page.
@@ -41,6 +41,10 @@ const REQUEST_TIMEOUT_MS = 30_000;
 const LAUNCH_TIMEOUT_MS = 30 * 60_000;
 // The first run of mod downloads its distribution, some 400 MB, and its first sign-in syncs the recipe marketplace.
 const INSTALL_TIMEOUT_MS = 20 * 60_000;
+// Keycloak's device codes last 10 minutes, and mod ends its login once the code expires. This waits a minute more.
+const SIGN_IN_TIMEOUT_MS = 11 * 60_000;
+// How long DX's store may take to answer once DX is up, while its services start.
+const STORE_TIMEOUT_MS = 10 * 60_000;
 const ORGANIZATION = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}$/;
 const NAME = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
 const TOKEN = /^\S{8,512}$/;
@@ -85,7 +89,8 @@ export function unbox(getSession) {
 
     const session = () => getSession();
     const elicits = () => !!session()?.capabilities?.ui?.elicitation;
-    const newLaunch = (record = null) => ({ record, question: null, failure: null, done: false });
+    // `signingIn` is the code and the page of a login waiting for the user.
+    const newLaunch = (record = null) => ({ record, question: null, failure: null, signingIn: null, done: false });
 
     // --- what the page shows ---------------------------------------------------------------------
 
@@ -104,6 +109,11 @@ export function unbox(getSession) {
         }
         if (!record) {
             return { phase: "finding", headline: "Finding your Moderne", detail: "", progress: 0.02 };
+        }
+        if (launch.signingIn) {
+            // The sign-in page's address stays in the extension, which opens it when the canvas asks.
+            return { phase: "signing-in", headline: signInHeadline(record), detail: host, progress: progressOf(record),
+                code: launch.signingIn.code, admin: adminShown(record) };
         }
         const current = STEPS.find((step) => record.steps?.[step.id]?.state !== "DONE");
         if (!current) {
@@ -193,11 +203,11 @@ export function unbox(getSession) {
         return true;
     }
 
-    // Asks a question with a GitHub organization in it, and again while the answer doesn't name one. Answers the
-    // organization, or null for none: Decline or Cancel in a dialog, Not now in the canvas.
-    async function askOrganization(question) {
+    // Asks a question with a GitHub organization in it, and again while the answer doesn't name one. `dialog` is as
+    // for ask(). Answers the organization, or null for none: Decline or Cancel in a dialog, Not now in the canvas.
+    async function askOrganization(question, { dialog = false } = {}) {
         for (let attempt = 1; ; attempt++) {
-            const asked = await ask({ ...question, id: attempt === 1 ? question.id : `${question.id}-${attempt}` }, { dialog: true });
+            const asked = await ask({ ...question, id: attempt === 1 ? question.id : `${question.id}-${attempt}` }, { dialog });
             if (!asked || (question.choices && asked.choice !== question.choices[0].id)) {
                 return null;
             }
@@ -270,11 +280,11 @@ export function unbox(getSession) {
         return known
             ? `The moderne-unbox canvas asks the user which GitHub organization to add to Moderne at ${known.record.url}. ` +
               "Tell them to answer it there. You get a message once the build starts."
-            : "The moderne-unbox canvas is open and asks the user for their Code Genome Project token. Then it asks about the " +
-              "GitHub organization. Tell them to answer it there. You get a message once they answer.";
+            : "The moderne-unbox canvas is open and asks the user for their Code Genome Project token. Tell them to answer " +
+              "it there. You get a message once they answer.";
     }
 
-    // Asks for the token, finds its DX, and asks what to build on it. Answers in words for the agent.
+    // Asks for the token and finds its DX. The rest follows the DX in the background. Answers in words for the agent.
     async function unboxNow(given) {
         try {
             const asked = await ask({
@@ -313,44 +323,38 @@ export function unbox(getSession) {
                 cgpToken: token,
                 workingSet: before?.workingSet ?? join(homedir(), "moderne", instance.name),
                 organizations: before?.organizations ?? [],
-                organization: undefined, // the organization this launch builds, once the user names it
                 signIn: signInFrom(instance.signIn) ?? before?.signIn,
                 admin: adminOf(instance.admin) ?? before?.admin,
                 steps: stepsOf(instance, {}),
             };
             launch.record = record;
-            return await askAndFollow(record, given);
+            save(record);
+            follow(record, given).catch((e) => fail("Moderne did not start", e));
+            const now = record.state === "READY" ? "is already running." : "is starting. It can take a few minutes.";
+            return `Moderne at ${record.url} ${now} Next the Moderne CLI on this machine is set up for it. The ` +
+                "moderne-unbox canvas shows each step. You get a message as each finishes. You also get one when the user " +
+                "needs to do something in the canvas. Tell the user what is happening. Don't wait in a loop.";
         } catch (e) {
             return failedNow("Couldn't unbox Moderne", e);
         }
     }
 
-    // Reads what DX's store has, so the question can say. Then asks which organization to build, and follows the DX
-    // in the background. DX's name resolves only once CGP has set it up. Asking sooner would leave a resolver holding
-    // the answer that it has none.
-    async function askAndFollow(record, given) {
-        const peeked = record.steps.name?.state === "DONE" ? await peek(record) : null;
-        const stored = peeked?.organizations ?? null;
-        const org = await askOrganization(organizationQuestion(record, stored, given));
-        record.organization = org || undefined;
-        save(record);
-        follow(record, peeked?.token).catch((e) => fail("Moderne did not start", e));
-        const now = record.state === "READY" ? "is already running." : "is starting. It can take a few minutes.";
-        const holds = stored === null ? "" : stored.length ? ` It has LSTs for ${listed(stored)}.` : " It has no LSTs yet.";
-        return `Moderne at ${record.url} ${now}${holds} ` + (org
-            ? `Next the Moderne CLI on this machine is set up for it. Then the build of ${org} starts. The moderne-unbox ` +
-              "canvas shows it. You get a message as each finishes. Tell the user what is happening, and don't wait in a loop."
-            : "The user chose not to build a GitHub organization now, so no build starts. Next the Moderne CLI on this " +
-              "machine is set up for it. The moderne-unbox canvas shows it. You get a message once it is. To add an " +
-              "organization later, call moderne_unbox again.");
-    }
-
-    // Called again for a Moderne this machine unboxed, with the CLI signed in to it. No token, and no CGP.
+    // Called again for a Moderne this machine unboxed, with the CLI signed in to it. No token, and no CGP. A sign-in that
+    // no longer works signs in again in the background, and the canvas asks the question after it.
     async function addAgain({ record, token }, given) {
         launch.record = record;
         try {
-            const stored = await storedOrganizations(record.api, token, AbortSignal.timeout(PEEK_MS));
-            const org = await askOrganization(organizationQuestion(record, stored, given));
+            const listing = await readStore(record.api, token, AbortSignal.timeout(PEEK_MS));
+            if (listing?.status === 403) {
+                throw noPublish(record);
+            }
+            if (listing?.status === 401) {
+                setUpAndBuild(record, given).catch((e) => fail("The build did not start", e));
+                return `The Moderne CLI's sign-in to ${record.host} no longer works, so it signs in again. The moderne-unbox ` +
+                    "canvas shows it. You get a message when the user needs to do something there.";
+            }
+            const stored = listing?.organizations ?? null;
+            const org = await askOrganization(organizationQuestion(record, stored, given), { dialog: true });
             if (!org) {
                 launch.done = true;
                 return `The user chose not to add a GitHub organization to Moderne at ${record.url} now, so nothing was built.`;
@@ -445,65 +449,21 @@ export function unbox(getSession) {
 
     // --- DX ---------------------------------------------------------------------------------------
 
-    // A token of DX's own for the CGP token, and the organizations DX's store has LSTs for, if DX answers within
-    // a few seconds. Null when it doesn't. DX refusing the token ends the launch here, as it would later.
-    async function peek(record) {
-        const signal = AbortSignal.timeout(PEEK_MS);
-        let response;
-        try {
-            response = await fetch(`${record.api}/cli/token`, {
-                method: "POST",
-                headers: { Authorization: `Bearer ${record.cgpToken}`, Accept: "application/json" },
-                signal,
-            });
-        } catch {
-            return null; // not answering, or not in time
-        }
-        if (response.status === 401 || response.status === 403) {
-            throw await refusal(record, response);
-        }
-        const token = response.ok ? (await response.json().catch(() => null))?.token : null;
-        if (typeof token !== "string" || !token) {
-            return null;
-        }
-        return { token, organizations: await storedOrganizations(record.api, token, signal) };
-    }
-
-    // DX's token for the CLI, traded for the CGP token. DX says 401 for a token that isn't its customer's. CGP not
-    // answering it is a 503, which is tried again.
-    async function tradeToken(record) {
-        const until = Date.now() + 10 * 60_000;
+    // What DX's store lists for the CLI's token, once it answers in a way that says whether the token works: 200 or 404,
+    // 401 or 403. Its services may still be starting, so anything else is asked again.
+    async function untilListed(record, token) {
+        const until = Date.now() + STORE_TIMEOUT_MS;
         for (;;) {
-            let response = null;
-            try {
-                response = await fetch(`${record.api}/cli/token`, {
-                    method: "POST",
-                    headers: { Authorization: `Bearer ${record.cgpToken}`, Accept: "application/json" },
-                    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-                });
-            } catch {
-                // its services are still starting
-            }
-            if (response?.ok) {
-                const body = await response.json().catch(() => null);
-                if (typeof body?.token === "string" && body.token) {
-                    return body.token;
-                }
-            }
-            if (response && (response.status === 401 || response.status === 403)) {
-                throw await refusal(record, response);
+            const listing = await readStore(record.api, token, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+            if (listing && [200, 401, 403, 404].includes(listing.status)) {
+                return listing;
             }
             if (Date.now() > until) {
-                throw new UnboxError(`${record.host} did not give the Moderne CLI a token within 10 minutes. Ask Moderne to look at ${record.name}.`);
+                throw new UnboxError(`${record.host} did not answer for its LSTs within ${STORE_TIMEOUT_MS / 60_000} minutes. ` +
+                    `Ask Moderne to look at ${record.name}.`);
             }
             await sleep(READ_MS);
         }
-    }
-
-    async function refusal(record, response) {
-        const why = (await response.json().catch(() => null))?.problem;
-        return new UnboxError(`${record.host} did not take the Code Genome Project token.${why ? ` It said: ${why}` : ""} ` +
-            `Ask Moderne to look at ${record.name}.`);
     }
 
     // DX is up once its gateway answers /cli/config, which needs no sign-in.
@@ -526,8 +486,9 @@ export function unbox(getSession) {
 
     // --- following the launch ---------------------------------------------------------------------
 
-    // `token` is DX's own, when the tool already traded for it.
-    async function follow(record, token = null) {
+    // Follows the DX until it is ready, then sets up the Moderne CLI for it and builds what the user picks. `given` is
+    // the organization the agent named, which the question fills in.
+    async function follow(record, given = "") {
         const until = Date.parse(record.startedAt) + LAUNCH_TIMEOUT_MS;
         // CGP's part: the DX's machine, its name and its certificate, then DX calling CGP. Only READY says all of it,
         // since a DX that hasn't called lately stays STARTING with its steps done. GET asks without starting anything.
@@ -558,17 +519,30 @@ export function unbox(getSession) {
             record.admin = adminOf(instance.admin) ?? record.admin;
             save(record);
         }
+        // The CGP token was only for CGP.
+        delete record.cgpToken;
+        save(record);
         // CGP has set up its name and certificate by now. Asking for it sooner would leave a resolver holding the
         // answer that it has none.
         await mark(record, "start", () => untilUp(record, until));
-        const installed = record.steps.cli?.state === "DONE" ? null : await mark(record, "cli", () => installCli(record, token));
-        tell(`Moderne is up at ${record.url}. ${cliNow(record)} ${signInOf(record)}` + (record.organization ? ""
-            : " The user chose not to build a GitHub organization, so no build started. To add one, call moderne_unbox again."));
-        if (!record.organization) {
+        await setUpAndBuild(record, given);
+    }
+
+    // Sets up the Moderne CLI for the DX. Then the canvas asks which organization to build, and it builds. A CLI set up
+    // before is set up again, since its sign-in no longer works.
+    async function setUpAndBuild(record, given) {
+        const { token, stored } = record.steps.cli?.state === "DONE" ? await setUpCli(record)
+            : await mark(record, "cli", () => setUpCli(record));
+        const holds = stored.length ? `It has LSTs for ${listed(stored)}.` : "It has no LSTs yet.";
+        tell(`Moderne is up at ${record.url}. ${holds} ${cliNow(record)} ${signInOf(record)} The moderne-unbox canvas asks ` +
+            `which GitHub organization ${stored.length ? "to add" : "to build"}. Tell the user to answer it there.`);
+        const org = await askOrganization(organizationQuestion(record, stored, given));
+        if (!org) {
             launch.done = true;
+            tell("The user chose not to build a GitHub organization, so no build started. To add one, call moderne_unbox again.");
             return;
         }
-        tell(await startBuild(record, record.organization, installed ?? await tenantToken()));
+        tell(await startBuild(record, org, token));
     }
 
     // Runs one of this extension's own steps, marking it running and then done. The work may note more on the step.
@@ -584,96 +558,185 @@ export function unbox(getSession) {
         return result;
     }
 
-    // Sets up the Moderne CLI for the DX, signed in with a token of DX's own. A mod already on this machine is pointed
-    // at the DX, as DX's installer does once it has installed one. Where there is none, DX's installer runs. The step
-    // notes which, and whether the mod took the token. Answers the token.
-    async function installCli(record, traded) {
-        const mod = findMod();
-        record.steps.cli.how = mod ? "point" : "install";
-        save(record);
-        const token = traded ?? await tradeToken(record);
-        if (mod) {
-            const tenant = await tenantOf(mod);
-            if (tenant && !isTenant(record, tenant)) {
-                tell(`The moderne-unbox canvas asks the user whether the Moderne CLI should use ${record.host} instead of ` +
-                    `${hostOf(tenant)}. Tell them to answer it there. Moderne waits for the answer.`);
-                const asked = await ask({
-                    id: "tenant",
-                    headline: `Point the Moderne CLI at ${record.host}?`,
-                    text: `It is signed in to ${tenant} now.`,
-                    choices: [{ id: "yes", label: `Use ${record.host}` }, { id: "no", label: `Keep ${hostOf(tenant)}` }],
-                });
-                if (asked?.choice !== "yes") {
-                    throw new UnboxError(`The Moderne CLI stays signed in to ${tenant}. ${record.host} is up, so the user can run ` +
-                        `curl -fsSL ${record.url}/cli | bash later to use it.`, "The Moderne CLI stays as it was");
-                }
-            }
-            record.steps.cli.signedIn = await pointMod(mod, record, token);
-        } else {
-            await runInstaller(record, token);
-        }
-        // The CGP token was only needed until now.
-        delete record.cgpToken;
-        save(record);
-        return token;
-    }
-
-    // What DX's installer does once it has installed mod: the DX as its tenant, the token to sign in with on stdin,
-    // and the DX's store for the LSTs this machine publishes. As in the installer, none of these stops the launch.
-    // Each build names DX's store and token itself. Their output goes to the install log. Answers whether mod took
-    // the token. It keeps one the DX can't confirm, so only a failed login means it didn't.
-    async function pointMod(mod, record, token) {
+    // Sets up the Moderne CLI for the DX: installed, pointed at it and signed in, with the DX's store as where its LSTs
+    // go. Each login makes a new personal access token, so a CLI already pointed at the DX keeps its sign-in while the
+    // store takes it. The step notes whether mod was installed. Answers the CLI's token and what the store lists.
+    async function setUpCli(record) {
         const logFile = join(launchesDir(), `${record.name}-install.log`);
         writeFileSync(logFile, "", { mode: 0o600 });
-        log(`pointing ${mod} at ${record.url}`);
-        await runLogged(mod, ["config", "moderne", "edit", record.url], logFile);
-        const login = await runLogged(mod, ["config", "moderne", "login", "-y", "--with-token"], logFile, `${token}\n`);
-        await runLogged(mod, ["config", "lsts", "artifacts", "maven", "add", `${record.api}/lst/publish`], logFile);
-        return login === 0;
+        let mod = findMod();
+        record.steps.cli = { ...record.steps.cli, how: mod ? "point" : "install" };
+        save(record);
+        if (!mod) {
+            await runInstaller(record, logFile);
+            mod = findMod();
+            if (!mod) {
+                throw new UnboxError(`curl -fsSL ${record.url}/cli | bash installed no mod. Its log is ${logFile}.`);
+            }
+        }
+        const tenant = await tenantOf(mod);
+        const here = !!tenant && isTenant(record, tenant);
+        if (tenant && !here) {
+            await askToSwitch(record, tenant);
+        }
+        // 401 is a token that expired or was revoked. A CLI with no token, or pointed elsewhere, signs in too.
+        let token = here ? await tenantToken().catch(() => null) : null;
+        let listing = token ? await untilListed(record, token) : null;
+        if (!listing || listing.status === 401) {
+            if (!here) {
+                await runOrStop(mod, ["config", "moderne", "edit", record.url], logFile, `The Moderne CLI could not point at ${record.host}.`);
+            }
+            await login(mod, record, logFile);
+            token = await tenantToken();
+            listing = await untilListed(record, token);
+            if (listing.status === 401) {
+                throw new UnboxError(`${record.host} did not take the token the Moderne CLI made when the user signed in. ` +
+                    `Ask Moderne to look at ${record.name}.`, "The Moderne CLI did not sign in");
+            }
+        }
+        if (listing.status === 403) {
+            throw noPublish(record);
+        }
+        await addStore(mod, record, logFile);
+        return { token, stored: listing.organizations };
     }
 
-    // Runs mod with its output added to the log, under a line that names the command. `input`, if given, is all it
-    // reads on stdin, so a token never goes on its command line or in its environment. Answers its exit code, or null
-    // when it didn't start or didn't finish in time.
-    function runLogged(mod, args, logFile, input = null) {
-        appendFileSync(logFile, `$ mod ${args.join(" ")}\n`);
-        const out = openSync(logFile, "a");
-        let child;
-        try {
-            child = spawnMod(mod, args, { stdio: [input === null ? "ignore" : "pipe", out, out] });
-        } catch (e) {
-            appendFileSync(logFile, `${e.message}\n`);
-            return Promise.resolve(null);
-        } finally {
-            closeSync(out);
+    // The CLI is signed in to another Moderne, so the canvas asks whether to point it at this one.
+    async function askToSwitch(record, tenant) {
+        tell(`The moderne-unbox canvas asks the user whether the Moderne CLI should use ${record.host} instead of ` +
+            `${hostOf(tenant)}. Tell them to answer it there. Moderne waits for the answer.`);
+        const asked = await ask({
+            id: "tenant",
+            headline: `Point the Moderne CLI at ${record.host}?`,
+            text: `It is signed in to ${tenant} now.`,
+            choices: [{ id: "yes", label: `Use ${record.host}` }, { id: "no", label: `Keep ${hostOf(tenant)}` }],
+        });
+        if (asked?.choice !== "yes") {
+            throw new UnboxError(`The Moderne CLI stays signed in to ${tenant}. ${record.host} is up, so the user can run ` +
+                `curl -fsSL ${record.url}/cli | bash later to use it.`, "The Moderne CLI stays as it was");
         }
-        return new Promise((resolve) => {
-            const timer = setTimeout(() => {
+    }
+
+    // `mod config moderne login --device-code`, run with no terminal. mod prints a page to open and a code to enter
+    // there. The canvas shows the code and opens the page, and the agent asks the user to sign in. Once they have, mod
+    // makes a personal access token in their name and syncs the recipe marketplace. Anything but exit 0 ends the launch
+    // with what mod said.
+    async function login(mod, record, logFile) {
+        const args = ["config", "moderne", "login", "-y", "--device-code"];
+        appendFileSync(logFile, `$ mod ${args.join(" ")}\n`);
+        log(`signing the Moderne CLI in to ${record.url}`);
+        let output = "";
+        const ended = await new Promise((resolve) => {
+            let child;
+            try {
+                child = spawnMod(mod, args, { stdio: ["ignore", "pipe", "pipe"] });
+            } catch (e) {
+                return resolve({ code: null, error: e.message });
+            }
+            const started = Date.now();
+            const stop = (ms) => setTimeout(() => {
                 kill(child);
-                resolve(null);
-            }, INSTALL_TIMEOUT_MS);
+                resolve({ code: null, timedOut: Math.round((Date.now() - started) / 60_000) });
+            }, ms);
+            let timer = stop(SIGN_IN_TIMEOUT_MS);
+            let signedIn = false;
+            const read = (data) => {
+                output += data;
+                appendFileSync(logFile, data);
+                if (!signedIn && /^Login successful/m.test(output)) {
+                    // What is left is the token and the recipe marketplace's sync.
+                    signedIn = true;
+                    launch.signingIn = null;
+                    clearTimeout(timer);
+                    timer = stop(INSTALL_TIMEOUT_MS);
+                } else if (!signedIn && !launch.signingIn) {
+                    launch.signingIn = deviceCodeIn(output);
+                    if (launch.signingIn) {
+                        openCanvas();
+                        tell(`The Moderne CLI on this machine needs the user to sign in to ${record.host}. Ask them to open ` +
+                            `the sign-in page from the moderne-unbox canvas, enter the code it shows and ${signInWay(record)}.`);
+                    }
+                }
+            };
+            child.stdout.on("data", read);
+            child.stderr.on("data", read);
             child.on("error", (e) => {
                 clearTimeout(timer);
-                appendFileSync(logFile, `${e.message}\n`);
-                resolve(null);
+                resolve({ code: null, error: e.message });
             });
             child.on("close", (code) => {
                 clearTimeout(timer);
-                resolve(code);
+                resolve({ code });
             });
-            if (input !== null) {
-                child.stdin.on("error", () => {}); // mod may end before it reads
-                child.stdin.end(input);
+        });
+        launch.signingIn = null;
+        if (ended.code !== 0) {
+            const said = ended.error ?? failureOf(output);
+            throw new UnboxError(`The Moderne CLI did not sign in to ${record.host}` + (ended.timedOut
+                ? ` within ${ended.timedOut} minutes.` : `.${said ? ` It said: ${said}` : ""}`) + ` Its log is ${logFile}.`,
+            "The Moderne CLI did not sign in");
+        }
+    }
+
+    // The DX's store as where the CLI publishes LSTs, unless mod lists it already. Adding it again would drop a
+    // credential set on it. Each build names the store itself, so this failing doesn't stop the launch.
+    async function addStore(mod, record, logFile) {
+        const store = `${record.api}/lst/publish`;
+        const shown = await runLogged(mod, ["config", "lsts", "artifacts", "maven", "show"], logFile);
+        if (shown.code === 0 && shown.output.split(/\r?\n/).some((line) => line.trim() === store)) {
+            return;
+        }
+        await runLogged(mod, ["config", "lsts", "artifacts", "maven", "add", store], logFile);
+    }
+
+    // Runs mod, and ends the launch with what it said unless it exits 0.
+    async function runOrStop(mod, args, logFile, what) {
+        const { code, output } = await runLogged(mod, args, logFile);
+        if (code !== 0) {
+            const said = failureOf(output);
+            throw new UnboxError(`${what}${said ? ` It said: ${said}` : ""} Its log is ${logFile}.`, "The Moderne CLI is not set up");
+        }
+    }
+
+    // Runs mod with its output added to the log, under a line that names the command. Answers its exit code, or null
+    // when it didn't start or didn't finish in time, and what it printed.
+    function runLogged(mod, args, logFile) {
+        appendFileSync(logFile, `$ mod ${args.join(" ")}\n`);
+        return new Promise((resolve) => {
+            let output = "";
+            let child;
+            try {
+                child = spawnMod(mod, args, { stdio: ["ignore", "pipe", "pipe"] });
+            } catch (e) {
+                appendFileSync(logFile, `${e.message}\n`);
+                return resolve({ code: null, output: e.message });
             }
+            const keep = (data) => {
+                output += data;
+                appendFileSync(logFile, data);
+            };
+            child.stdout.on("data", keep);
+            child.stderr.on("data", keep);
+            const timer = setTimeout(() => kill(child), INSTALL_TIMEOUT_MS);
+            child.on("error", (e) => {
+                clearTimeout(timer);
+                keep(`${e.message}\n`);
+                resolve({ code: null, output });
+            });
+            child.on("close", (code) => {
+                clearTimeout(timer);
+                resolve({ code, output });
+            });
         });
     }
 
-    // DX's installer, as the user would run it. Its log is beside the launch's file.
-    async function runInstaller(record, token) {
+    // DX's installer, as the user would run it, with no token: the CLI signs in with its own login afterwards. Its
+    // output goes to the install log.
+    async function runInstaller(record, logFile) {
         const windows = process.platform === "win32";
-        const logFile = join(launchesDir(), `${record.name}-install.log`);
-        const out = openSync(logFile, "w", 0o600);
-        const env = { ...process.env, MOD_TENANT_AUTHORIZATION: token, MODERNE_CLI_URL: `${record.url}/cli` };
+        const out = openSync(logFile, "a", 0o600);
+        const { MOD_TENANT_AUTHORIZATION: _, ...inherited } = process.env;
+        const env = { ...inherited, MODERNE_CLI_URL: `${record.url}/cli` };
         const child = windows
             ? spawn("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm \"$env:MODERNE_CLI_URL/windows\" | iex"],
                 { env, stdio: ["ignore", out, out], windowsHide: true })
@@ -946,18 +1009,22 @@ export function unbox(getSession) {
             openInBrowser(launch.record.url);
             return send(204, "text/plain", "");
         }
+        if (req.method === "POST" && route === "sign-in" && req.headers.origin === origin && launch?.signingIn) {
+            openInBrowser(launch.signingIn.url);
+            return send(204, "text/plain", "");
+        }
         send(404, "text/plain", "Not found");
     }
 
     // --- picking up a launch again ----------------------------------------------------------------
 
-    // A launch this Copilot session started, and an earlier process of it didn't finish, goes on: while it has the
-    // CLI to install, or an organization to build once it is.
+    // A launch this Copilot session started, and an earlier process of it didn't finish, goes on until the CLI is set up
+    // for it: with CGP while it has the CGP token, or with DX once DX is ready. Once the CLI is set up, calling the tool
+    // again asks about the organization.
     function resume() {
         const own = session()?.sessionId;
         for (const record of launches()) {
-            const installed = record.steps.cli?.state === "DONE";
-            if (record.copilotSession !== own || (installed ? !record.organization : !record.cgpToken)) {
+            if (record.copilotSession !== own || record.steps.cli?.state === "DONE" || !(record.cgpToken || record.state === "READY")) {
                 continue;
             }
             launch = newLaunch(record);
@@ -1059,18 +1126,66 @@ function listed(organizations) {
     return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
 }
 
-// The organizations DX's store has LSTs for, read with a token of DX's own. An empty list before the first
-// publish, and null when DX doesn't answer or won't say.
-async function storedOrganizations(api, token, signal) {
+// What DX's store answers for the CLI's token, as { status, organizations }. 200 lists the organizations it has LSTs
+// for. 404 is a store before its first publish, with none. 401 is a token that no longer works, and 403 one without
+// lst:publish. Null when DX doesn't answer.
+async function readStore(api, token, signal) {
     try {
         const response = await fetch(`${api}/${REPOS_CSV}`, { headers: { Authorization: `Bearer ${token}` }, signal });
-        if (response.status === 404) {
-            return [];
-        }
-        return response.ok ? organizationsIn(await response.text()) : null;
+        const organizations = response.status === 404 ? [] : response.ok ? organizationsIn(await response.text()) : null;
+        return { status: response.status, organizations };
     } catch {
         return null;
     }
+}
+
+// The page and the code that mod's device-code login prints: "Open the following URL in a browser on any device:",
+// the URL on a line of its own, then "and enter the code: <code>". A URL with the code in it wins where mod prints one.
+// Only a plain http or https address is opened.
+function deviceCodeIn(output) {
+    const code = /enter the code:\s*([A-Za-z0-9-]{4,32})\s*$/m.exec(output)?.[1];
+    const urls = [...output.matchAll(/^\s*(https?:\/\/\S+)\s*$/gm)].map((m) => m[1])
+        .filter((url) => /^https?:\/\/[A-Za-z0-9.-]+(:\d{1,5})?(\/[A-Za-z0-9._~\/-]*)?(\?user_code=[A-Za-z0-9-]+)?$/.test(url));
+    const url = urls.find((u) => u.includes("user_code=")) ?? urls[0];
+    return code && url ? { code, url } : null;
+}
+
+// What mod's failure report says went wrong: its cause and what went wrong, as sentences on one line. Else its last
+// few lines.
+function failureOf(output) {
+    const said = [];
+    let section = null;
+    const lines = output.split(/\r?\n/).map((line) => line.trim());
+    for (const line of lines) {
+        const heading = /^[*●] (.+):$/.exec(line);
+        if (heading) {
+            section = heading[1];
+        } else if (line && ["Cause", "What went wrong"].includes(section) && !/^MOD /.test(line)) {
+            said.push(line);
+        }
+    }
+    return (said.length ? said : lines.filter(Boolean).slice(-4))
+        .map((line) => (/[.!?]$/.test(line) ? line : `${line}.`)).join(" ").slice(0, 600);
+}
+
+// The DX's store refused the CLI's token with 403. Signing in again makes another token of the same account.
+function noPublish(record) {
+    return new UnboxError(`${record.host} won't take LSTs from the account the Moderne CLI is signed in with. It needs the ` +
+        `lst:publish scope. Signing in again won't change that. Ask an admin of ${record.host} for lst:publish, then call ` +
+        "moderne_unbox again.", "This account can't publish LSTs");
+}
+
+// The canvas's headline while the CLI waits for the user to sign in.
+function signInHeadline(record) {
+    const admin = adminShown(record);
+    return record.signIn === "github" ? "Sign in with GitHub" : admin ? `Sign in as ${admin.name}` : "Sign in to Moderne";
+}
+
+// How the user signs in on the sign-in page, for the agent. The password stays in the canvas.
+function signInWay(record) {
+    const admin = adminShown(record);
+    return record.signIn === "github" ? "sign in with their GitHub account"
+        : admin ? `sign in as ${admin.name}, with the password the canvas copies` : "sign in with the account Moderne gave them";
 }
 
 // What a repos.csv lists, as organizations with how many repositories each has, the largest first. A row's
@@ -1202,14 +1317,9 @@ function stillBuilding(record) {
 // What became of the Moderne CLI on this machine, for the agent. A step that doesn't say which way was an install,
 // as every one was before the extension used a mod already on the machine.
 function cliNow(record) {
-    const { how, signedIn } = record.steps.cli ?? {};
-    if (how !== "point") {
-        return `The Moderne CLI on this machine was installed from ${record.host} and is signed in to it.`;
-    }
-    return signedIn === false
-        ? `The Moderne CLI on this machine now uses ${record.host}. It did not take the token Moderne gave it, so the ` +
-          `user signs it in with mod login. Its log is ${join(launchesDir(), `${record.name}-install.log`)}.`
-        : `The Moderne CLI on this machine now uses ${record.host} and is signed in to it.`;
+    return record.steps.cli?.how === "point"
+        ? `The Moderne CLI on this machine now uses ${record.host} and is signed in to it.`
+        : `The Moderne CLI on this machine was installed from ${record.host} and is signed in to it.`;
 }
 
 function hostOf(url) {

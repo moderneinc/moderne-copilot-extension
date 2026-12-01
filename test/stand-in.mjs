@@ -7,8 +7,9 @@
 // It prints a CGP token, and the MODERNE_DX_CGP_URL to start Copilot with. Its CGP answers /dx/instance for that
 // token with the DX "github", as CGP does: POST starts the customer's DX the first time, and GET only asks. The
 // answer names the DX's admin user and a password made up at start. Its DX answers /cli/config and trades the
-// token at /cli/token. The extension points the mod on the machine at it. Its /cli, which the extension runs only
-// where there is no mod, is a script that only prints. It keeps the LSTs mod publishes to /lst/publish in the
+// token at /cli/token. It has no sign-in page, so it prints the token its store takes, to sign the CLI in with.
+// The extension keeps a sign-in that works. Its /cli, which the extension runs only where there is no mod, is a
+// script that only prints. It keeps the LSTs mod publishes to /lst/publish in the
 // folder, as a Maven layout. Like DX, its store joins each repos.csv a CLI writes into the one it has. The rows of
 // the organizations the file names in org1 replace theirs, and the other organizations' rows stay. A file with no
 // org1 column replaces everything.
@@ -255,6 +256,7 @@ const holds = seeded ? `Its store lists ${SEEDED.length} repositories of the git
 console.log(`CGP token:            ${cgpToken}`);
 console.log(`MODERNE_DX_CGP_URL=   http://127.0.0.1:${cgpPort}`);
 console.log(`DX:                   ${dxUrl}`);
+console.log(`CLI token:            ${dxToken}`);
 console.log(`LSTs are kept in      ${store}`);
 console.log(mode === "refuse" ? "CGP can't start a DX here, so POST /dx/instance answers 503."
     : mode === "" ? `The customer has no DX yet. POST /dx/instance starts "${name}", which is ready ` +

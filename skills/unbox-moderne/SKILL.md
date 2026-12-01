@@ -13,36 +13,39 @@ Moderne is what `mod copilot chat` sessions drive to change code across many rep
 2. Never ask for the Code Genome Project token in the conversation. The tool asks for it first, in a dialog, or in the canvas where there are no dialogs. So the token never passes through you. If the user pastes it anyway, don't repeat it. Call the tool and let it ask.
 3. Relay what the tool answers. A failure says what to do, so pass it on as it is worded. If the Code Genome Project can't start a Moderne for the user, the failure says why and what to ask Moderne.
 
-The token tells Moderne which Moderne is the user's. What the tool asks next depends on what its store has:
+The token tells Moderne which Moderne is the user's. Once the Moderne CLI on this machine is signed in to it, the canvas asks about the organization. What it asks depends on what Moderne's store has:
 
-- **LSTs already.** The tool says which GitHub organizations they come from, such as `github.com/github`. Then it asks whether to add another.
-- **No LSTs yet.** The tool asks which GitHub organization to build.
+- **LSTs already.** The canvas says which GitHub organizations they come from, such as `github.com/github`. Then it asks whether to add another.
+- **No LSTs yet.** The canvas asks which GitHub organization to build.
 
-If the user picks Decline or Cancel in the dialog, or Not now in the canvas, nothing builds. The Moderne CLI is still set up for it. The tool's answer says what it found.
+If the user picks Not now, nothing builds. The Moderne CLI is still set up for it.
 
 ## Add another organization
 
 Call `moderne_unbox` again when the user wants another GitHub organization in their Moderne. Pass `organization` if they named it.
 
-Once the Moderne CLI on this machine is signed in to a Moderne the tool unboxed, the tool doesn't ask for the token again. It asks which organization to add, and starts its build. Every organization builds in the same folder, `~/moderne/<name>`.
+Once the Moderne CLI on this machine is signed in to a Moderne the tool unboxed, the tool doesn't ask for the token again. It asks which organization to add, in a dialog where there is one. Then it starts its build. Decline or Cancel in the dialog adds none. Every organization builds in the same folder, `~/moderne/<name>`.
+
+If the CLI's sign-in no longer works, the tool says so. The CLI signs in again, as below. Then the canvas asks about the organization.
 
 One build runs at a time. If one is still running, the tool says so. Wait for its message, then call the tool again.
 
 ## While it comes up
 
-The tool returns once the user has answered its questions. Then the `moderne-unbox` canvas shows Moderne coming up: its machine, its name and its certificate, as the Moderne M assembles. A Moderne that is already running takes moments. One the Code Genome Project starts now takes a few minutes. Don't wait in a loop and don't poll. The extension sends you a message as each step finishes:
+The tool returns once the user has given the token. Then the `moderne-unbox` canvas shows Moderne coming up: its machine, its name and its certificate, as the Moderne M assembles. A Moderne that is already running takes moments. One the Code Genome Project starts now takes a few minutes. Don't wait in a loop and don't poll. The extension sends you a message as each step finishes:
 
-1. Moderne is up, and the Moderne CLI on this machine uses it. If this machine had `mod`, the extension pointed that mod at Moderne and signed it in with a token Moderne gave it, as Moderne's installer does. Otherwise it installed the CLI with `curl -fsSL <address>/cli | bash`, signed in with that token. The message says which. If the CLI didn't take the token, the message says so too. Tell the user they can sign it in with `mod login`. The build doesn't need it.
-2. The build started: `mod publish ~/moderne/<name> --sync-csv github://github.com/<org> --organization <org> --code-graph`, on this machine. Moderne keeps the other organizations it has, and `--organization` builds only this one. The `moderne-code-graph` canvas draws it as it parses. It takes about a minute for each repository.
-3. The build finished, with how many LSTs were published and how many failed.
+1. The Moderne CLI on this machine needs the user to sign in. The canvas shows a code and a button that opens the sign-in page. Ask the user to enter the code there and sign in, as the message says. The CLI waits up to 10 minutes. Each sign-in makes a new personal access token in the user's name. The CLI keeps it, so this comes only when the CLI has no sign-in to Moderne that works.
+2. Moderne is up. The Moderne CLI on this machine uses it. If this machine had `mod`, the extension used that one. Otherwise it installed the CLI with `curl -fsSL <address>/cli | bash`. The message says which. It also says what Moderne's store has. The canvas asks about the organization. Tell the user to answer it there.
+3. The build started: `mod publish ~/moderne/<name> --sync-csv github://github.com/<org> --organization <org> --code-graph`, on this machine. Moderne keeps the other organizations it has, and `--organization` builds only this one. The `moderne-code-graph` canvas draws it as it parses. It takes about a minute for each repository.
+4. The build finished, with how many LSTs were published and how many failed.
 
-If the user added no organization, the first message says so, and no build follows.
+If the user picks Not now, a message says so. No build follows.
 
 If the `mod` on this machine is signed in to another Moderne, the canvas asks whether to switch it, and a message tells you so. Tell the user to answer it there.
 
 Tell the user about each step in a sentence of your own. The extension's messages start with `[Moderne]`, which only tells you they come from the extension and not from the user. Never write that tag to the user. Never print a token.
 
-The first message says how the user signs in to Moderne's web page. A Moderne the Code Genome Project starts now lets them sign in with their GitHub account. While it holds only public code, anyone with a GitHub account can sign in. Once it holds private code, only members of the GitHub organizations that code comes from can sign in. A Moderne it started before has an admin user instead. The message names that user. The canvas has its password and copies it for the user. Don't ask for the password. Never print it. A Moderne the Code Genome Project didn't start takes the account Moderne gave the user.
+The message that says Moderne is up says how the user signs in to Moderne's web page. They sign in to the CLI the same way. A Moderne the Code Genome Project starts now lets them sign in with their GitHub account. While it holds only public code, anyone with a GitHub account can sign in. Once it holds private code, only members of the GitHub organizations that code comes from can sign in. A Moderne it started before has an admin user instead. The message names that user. The canvas has its password and copies it for the user. Don't ask for the password. Never print it. A Moderne the Code Genome Project didn't start takes the account Moderne gave the user.
 
 ## While the build runs
 
@@ -62,3 +65,5 @@ The code graph canvas offers to open Moderne in the browser. It also offers a fe
 - **The build can't list or clone private repositories.** `mod` lists them with the token in GITHUB_TOKEN, else with `git credential fill`. Copilot keeps GITHUB_TOKEN from the extension, so this machine needs a git credential helper that knows github.com. `gh auth setup-git` sets one up. Then run the publish command from the build message again.
 - **A repository fails to build.** The build's log, and each repository's in `<folder>/.moderne/build/`, say why. The others still publish.
 - **The Code Genome Project can't start a Moderne, it refuses the token, or the Moderne doesn't come up.** Relay the message. It names what to ask Moderne about.
+- **The CLI doesn't sign in, or its code expires.** Relay the message. It says what the CLI said. Calling `moderne_unbox` again shows a new code.
+- **Moderne won't take LSTs from the user's account.** The message names the `lst:publish` scope. An admin of their Moderne grants it. Signing in again won't help.
