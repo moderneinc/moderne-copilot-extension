@@ -1182,10 +1182,11 @@ const ADMIN = { name: "admin", password: "pw-test-admin-1" };
 
 // A stand-in Code Genome Project. For CGP_TOKEN, /dx/instance answers with "acme", the customer's Moderne DX: POST
 // finds it or starts it, and GET only asks. Its first `starting` answers say STARTING, with one more of its `steps`
-// done at each, and the rest say READY. A STARTING answer to POST is a 202. It names ADMIN as the DX's admin
-// unless `admin` is false. `answer` replaces every answer, as { status, body }, or as a function of the call and
-// how many came before it. Each call keeps the state it answered.
-async function fakeCgp(dxUrl, { answer, starting = 0, admin = true, steps = ["machine", "name", "certificate"] } = {}) {
+// done at each, and the rest say READY. A STARTING answer to POST is a 202. `signIn` is how people sign in to the
+// DX, as "github" for one CGP starts now. A DX with no `signIn` names ADMIN as its admin unless `admin` is false.
+// `answer` replaces every answer, as { status, body }, or as a function of the call and how many came before it.
+// Each call keeps the state it answered.
+async function fakeCgp(dxUrl, { answer, starting = 0, signIn = null, admin = !signIn, steps = ["machine", "name", "certificate"] } = {}) {
     const calls = [];
     let answers = 0;
     const server = createServer((req, res) => {
@@ -1214,6 +1215,7 @@ async function fakeCgp(dxUrl, { answer, starting = 0, admin = true, steps = ["ma
             api: dxUrl,
             state: call.state,
             steps: steps.map((id, i) => ({ id, state: i < done ? "DONE" : i === done ? "RUNNING" : "WAITING" })),
+            ...(signIn ? { signIn } : {}),
             ...(admin ? { admin: ADMIN } : {}),
         });
     });
@@ -1656,12 +1658,12 @@ scenarios.unboxNotNow = async function () {
 
 // A customer with no DX yet: POST starts one, which says STARTING before CGP has its machine or its name. So nothing
 // asks DX anything until CGP says READY, and the question can't say what the store has. The canvas follows CGP's
-// steps, which GET asks after.
+// steps, which GET asks after. People sign in to a DX CGP starts now with their GitHub account, so it has no admin.
 scenarios.unboxStarting = async function () {
     const dir = prepare("unbox-starting");
     const installed = join(dir, "installed.txt");
     const dx = await fakeDx(installed);
-    const cgp = await fakeCgp(dx.url, { starting: 3 });
+    const cgp = await fakeCgp(dx.url, { starting: 3, signIn: "github" });
     const host = new URL(dx.url).host;
     const run = startExt(dir, {
         MODERNE_DX_CGP_URL: cgp.url,
@@ -1708,6 +1710,51 @@ scenarios.unboxStarting = async function () {
         fakeConfigures(dir)[1]?.stdin === `${DX_TOKEN}\n` && !existsSync(installed) &&
         fakePublishes(dir)[0]?.args?.[3] === "github://github.com/spring-petclinic", { configures: fakeConfigures(dir), publishes: fakePublishes(dir) });
     await until(() => sends(dir).some((s) => s.options.prompt.includes("finished")), 10_000);
+    // Everything the agent read: the extension's messages and the tool's result.
+    const read = [...sends(dir).map((s) => s.options.prompt), ...tools(dir).map((t) => JSON.stringify(t.result))];
+    check("unbox, starting: the agent hears that the user signs in with their GitHub account, and nothing of a password or an admin",
+        read.some((p) => p.includes("Moderne is up") && p.endsWith(" The user signs in to its web page with their GitHub account.")) &&
+        !read.some((p) => /password|web page as /i.test(p)), read);
+    const record = readJson(launchFile(dir));
+    check("unbox, starting: the launch's file records the GitHub sign-in, and no admin", record.signIn === "github" &&
+        record.admin === undefined, record);
+    const done = await statusAt(page);
+    check("unbox, starting: the canvas ends ready with the GitHub sign-in, and no password", done?.phase === "ready" &&
+        done.signIn === "github" && done.admin === null, done);
+    check("unbox, starting: the page says to sign in with GitHub", (await get(page)).body.includes('"Sign in with GitHub."'));
+    run.child.kill("SIGTERM");
+    await run.exited;
+    dx.server.close();
+    cgp.server.close();
+};
+
+// A DX behind a load balancer: CGP gets its certificate and its name before its machine serves. CGP holds it there so
+// the canvas can be read. The canvas still says it is starting the machine. The M counts the two steps done.
+scenarios.unboxMachineLast = async function () {
+    const dir = prepare("unbox-machine-last");
+    const dx = await fakeDx(join(dir, "installed.txt"));
+    const steps = [{ id: "certificate", state: "DONE" }, { id: "name", state: "DONE" }, { id: "machine", state: "RUNNING" }];
+    const cgp = await fakeCgp(dx.url, { answer: (call) => ({ status: call.method === "POST" ? 202 : 200,
+        body: { name: "acme", url: dx.url, api: dx.url, state: "STARTING", steps, signIn: "github" } }) });
+    const run = startExt(dir, {
+        MODERNE_DX_CGP_URL: cgp.url,
+        MODERNE_UNBOX_READ_MS: "100",
+        ELICIT: JSON.stringify([
+            { action: "accept", content: { token: CGP_TOKEN } },
+            { action: "accept", content: { organization: "spring-petclinic", choice: "build" } },
+        ]),
+        CALL_TOOL_NAME: "moderne_unbox",
+        CALL_TOOL: JSON.stringify([{}]),
+    });
+    await until(() => tools(dir).length === 1 && rpcOpens(dir, "moderne-unbox").length >= 1, 15_000);
+    const page = rpcOpens(dir, "moderne-unbox")[0].result.url;
+    let status = null;
+    for (const end = Date.now() + 10_000; Date.now() < end && status?.phase !== "starting"; await sleep(100)) {
+        status = await statusAt(page);
+    }
+    // 0.2 and 0.07 are the weights of the certificate's step and the name's.
+    check("unbox, machine last: the canvas says it is starting the machine, and the M counts the certificate and the name",
+        status?.headline === "Starting its machine" && status.progress >= 0.2 + 0.07, status);
     run.child.kill("SIGTERM");
     await run.exited;
     dx.server.close();
@@ -2000,6 +2047,11 @@ scenarios.codeGraphNext = async function () {
     await until(() => existsSync(opened));
     check("code graph next: the browser gets the address", existsSync(opened) && readFileSync(opened, "utf8").trim() === "https://acme.moderne.io",
         existsSync(opened) && readFileSync(opened, "utf8"));
+    // People sign in to this Moderne with GitHub now. The file still has the admin user of an earlier DX of the same name.
+    writeFileSync(launchFile(dir), JSON.stringify({ ...readJson(launchFile(dir)), signIn: "github" }));
+    const github = JSON.parse((await get(url + "moderne")).body);
+    check("code graph next: for a Moderne that people sign in to with GitHub, the page gets no password to copy",
+        github?.url === "https://acme.moderne.io" && github.admin === null, github);
     run.child.kill("SIGTERM");
     await run.exited;
 };

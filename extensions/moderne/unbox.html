@@ -153,10 +153,12 @@ function show(status) {
   showQuestion(status.question ?? null);
   $("ready").hidden = status.phase !== "ready";
   if (status.phase === "ready") {
-    // A DX the Code Genome Project started has an admin user. Others sign in as Moderne set them up.
+    // People sign in to a DX the Code Genome Project starts now with GitHub. One it started before has an admin user.
+    // Others sign in as Moderne set them up.
     password = status.admin?.password ?? null;
     $("copy").hidden = !password;
-    $("signin").textContent = status.admin ? `Sign in as ${status.admin.name}.` : "Sign in with the account Moderne gave you.";
+    $("signin").textContent = status.signIn === "github" ? "Sign in with GitHub."
+      : status.admin ? `Sign in as ${status.admin.name}.` : "Sign in with the account Moderne gave you.";
   }
 }
 
