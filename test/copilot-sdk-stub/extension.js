@@ -10,6 +10,7 @@
 //   CALL_TOOL_NAME      the tool CALL_TOOL calls, by name (default the first)
 //   ELICIT=<json>       the host shows dialogs, and answers each session.ui.elicitation with the next of these
 //                       results in turn, such as {"action":"accept","content":{...}}; past the last, it cancels
+//   STUB_MCP_FAIL=1     session.rpc.mcp's restartServer and startServer reject
 import { appendFileSync } from "node:fs";
 
 const record = (o) => appendFileSync(process.env.HARNESS_OUT, JSON.stringify({ t: Date.now(), pid: process.pid, ...o }) + "\n");
@@ -48,6 +49,14 @@ export async function joinSession(config = {}) {
             },
         },
         rpc: {
+            // As the host does for a live session: it restarts or starts one MCP server with the config given. The
+            // record keeps the server's name and URL, never its headers. STUB_MCP_FAIL plays a host that can't.
+            mcp: Object.fromEntries(["restartServer", "startServer"].map((method) => [method, async ({ serverName, config }) => {
+                if (process.env.STUB_MCP_FAIL) {
+                    throw new Error("fake: no MCP server changes in this session");
+                }
+                record({ kind: `mcp.${method}`, serverName, url: config?.url ?? null });
+            }])),
             canvas: {
                 // As the host does: it asks the canvas that declared the id to open, and shows what it answers.
                 async open({ canvasId, instanceId, input }) {
