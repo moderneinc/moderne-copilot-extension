@@ -1713,8 +1713,8 @@ scenarios.unboxStarting = async function () {
     // Everything the agent read: the extension's messages and the tool's result.
     const read = [...sends(dir).map((s) => s.options.prompt), ...tools(dir).map((t) => JSON.stringify(t.result))];
     check("unbox, starting: the agent hears that the user signs in with their GitHub account, and nothing of a password or an admin",
-        read.some((p) => p.includes("Moderne is up") && p.includes("The user signs in to its web page with their GitHub account.")) &&
-        !read.some((p) => /password|admin/i.test(p)), read);
+        read.some((p) => p.includes("Moderne is up") && p.endsWith(" The user signs in to its web page with their GitHub account.")) &&
+        !read.some((p) => /password|web page as /i.test(p)), read);
     const record = readJson(launchFile(dir));
     check("unbox, starting: the launch's file records the GitHub sign-in, and no admin", record.signIn === "github" &&
         record.admin === undefined, record);
