@@ -91,14 +91,24 @@ Each session's prompt and script are in `agent/started/<changeset>/` under the M
 
 ## Install
 
-Install it as a Copilot plugin, for the Copilot app and for Copilot sessions you attach to a changeset. This repository is a plugin marketplace with the one plugin, `moderne`:
+The extension is a Copilot plugin. This repository is a plugin marketplace with the one plugin, `moderne`.
+
+In the GitHub Copilot app:
+
+1. Open Customize. Choose Add, then Manage marketplaces.
+2. Enter `moderneinc/moderne-copilot-extension` and choose Add. Close the dialog.
+3. Choose Add, then Plugin. Enter `moderne@moderne-copilot-extension` and choose Install.
+
+Then start a new session and ask Copilot to set up Moderne.
+
+With Copilot CLI:
 
 ```sh
 copilot plugin marketplace add moderneinc/moderne-copilot-extension
 copilot plugin install moderne@moderne-copilot-extension
 ```
 
-In the Copilot app, add the repository as a marketplace and install `moderne` from it. `copilot plugin install moderneinc/moderne-copilot-extension` also installs it, but Copilot has deprecated installs that skip a marketplace.
+`copilot plugin install moderneinc/moderne-copilot-extension` also installs it, but Copilot has deprecated installs that skip a marketplace.
 
 `mod` does not install the extension.
 
