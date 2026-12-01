@@ -158,7 +158,8 @@ if (args[0] === "config" && args[1] === "profiles") {
     process.exit(0);
 }
 
-// `mod config moderne show` names the tenant. `mod config get tenant.authorization --reveal` prints the token.
+// `mod config moderne show` names the tenant. `mod config get tenant.authorization --reveal` prints the token, and
+// `mod config get tenant.authBaseUrl` the auth server an edit named.
 if (args[0] === "config" && args[1] === "moderne" && args[2] === "show") {
     log("config moderne show");
     process.stdout.write(profile.tenant ? `Moderne CLI is directed to ${profile.tenant}\n` : "No tenant is configured.\n");
@@ -172,13 +173,23 @@ if (args[0] === "config" && args[1] === "get" && args[2] === "tenant.authorizati
     process.stdout.write(`Bearer ${profile.token}\n`);
     process.exit(0);
 }
+if (args[0] === "config" && args[1] === "get" && args[2] === "tenant.authBaseUrl") {
+    log("config get tenant.authBaseUrl");
+    if (!profile.auth) {
+        process.exit(1);
+    }
+    process.stdout.write(`${profile.auth}\n`);
+    process.exit(0);
+}
 
-// `mod config moderne edit <url>` makes the URL the tenant, with no token, as mod does. `mod config lsts artifacts
+// `mod config moderne edit <url> [--auth-server-url <url>]` makes the URL the tenant, with no token, and keeps the auth
+// server it names, as mod does. `mod config lsts artifacts
 // maven add <url>` adds where LSTs go, and `show` lists them as mod does. Each change logs a configure line that names
 // the profile.
 if (args[0] === "config" && args[1] === "moderne" && args[2] === "edit") {
     log(`configure ${JSON.stringify(args)} profile=${inEffect}`);
-    Object.assign(profile, { tenant: args[3], token: null });
+    const auth = args.indexOf("--auth-server-url");
+    Object.assign(profile, { tenant: args[3], token: null, auth: auth > 0 ? args[auth + 1] : null });
     saveState();
     process.stdout.write(`Configuring tenant ${args[3]}\n`);
     process.exit(0);
