@@ -6,7 +6,8 @@
     {
       "name": "moderne",
       "source": "./",
-      "description": "Unbox a Moderne for a GitHub organization and watch its first build, follow the agents working on a Moderne changeset, and set up long-lived mod copilot chat sessions."
+      "version": "0.3.0",
+      "description": "Set up Moderne for your GitHub organizations. Watch Moderne build their code. Start long-running mod copilot chat sessions. Follow the changesets they work on."
     }
   ]
 }
