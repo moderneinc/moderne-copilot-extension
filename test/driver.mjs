@@ -2179,6 +2179,10 @@ scenarios.unboxSignInExpired = async function () {
             { args: LOGIN_ARGS, tenant: dx.url }]) && tokensMade(dir) === 1, fakeConfigures(dir));
     check("unbox, sign-in expired: the organization builds in the same folder with the new token",
         fakePublishes(dir)[0]?.args?.[1] === workingSet && fakePublishes(dir)[0]?.auth === `Bearer ${LOGIN_TOKEN}`, fakePublishes(dir));
+    const mcp = join(dir, "home", ".copilot", "mcp-config.json");
+    check("unbox, sign-in expired: Copilot's Moderne MCP server is bound to the DX with the new token, after the profile is pointed again",
+        existsSync(mcp) && sameJson(readJson(mcp).mcpServers["moderne-saas"],
+            { type: "http", url: `${dx.url}/mcp`, headers: { Authorization: `Bearer ${LOGIN_TOKEN}` }, tools: ["*"] }), existsSync(mcp) && readJson(mcp));
     await until(() => sends(dir).some((s) => s.options.prompt.includes("finished")), 10_000);
     check("unbox, sign-in expired: no message to the agent, tool result or log line holds a token", !leaks(dir, run));
     run.child.kill("SIGTERM");
@@ -2472,6 +2476,10 @@ scenarios.unboxAddressNoStore = async function () {
         sends(dir).map((s) => s.options.prompt));
     check("unbox, no store: the launch's file says it has no store", readJson(addressFile(dir, dx.url)).store === false,
         readJson(addressFile(dir, dx.url)));
+    const mcp = join(dir, "home", ".copilot", "mcp-config.json");
+    const { protocol, host } = new URL(dx.url);
+    check("unbox, no store: Copilot's Moderne MCP server is bound to the tenant's API, api.<host>/mcp",
+        existsSync(mcp) && readJson(mcp).mcpServers["moderne-saas"]?.url === `${protocol}//api.${host}/mcp`, existsSync(mcp) && readJson(mcp));
     run.child.kill("SIGTERM");
     await run.exited;
     dx.server.close();
@@ -2505,6 +2513,70 @@ scenarios.unboxNoToken = async function () {
     await run.exited;
     dx.server.close();
     cgp.server.close();
+};
+
+// Copilot's hosted Moderne MCP server is bound to the tenant the CLI works with. Called again for a Moderne this machine
+// unboxed, with the CLI signed in, and the user declines to add an organization. First Copilot's configuration has an
+// entry for another tenant, with the header the CLI no longer sends, beside servers that aren't Moderne's: the entry is
+// rewritten in place, and the live session restarts it. Then, with that entry matching, nothing is written. Last, with
+// no configuration and a session that can't restart servers, an entry named moderne-saas is added, and the agent hears
+// that a new session uses it.
+scenarios.unboxBindsMcp = async function () {
+    const dx = await fakeDx(null, { repos: STORED });
+    const env = { MODERNE_DX_CGP_URL: "http://127.0.0.1:9", FAKE_TENANT: dx.url, FAKE_TENANT_TOKEN: CLI_TOKEN,
+        ELICIT: JSON.stringify([{ action: "decline" }]), CALL_TOOL_NAME: "moderne_unbox", CALL_TOOL: JSON.stringify([{}]) };
+    const mcpUrl = `${dx.url}/mcp`;
+    const others = {
+        moderne: { type: "local", command: "mod", args: ["mcp"], tools: ["*"] },
+        github: { type: "http", url: "https://api.githubcopilot.com/mcp/", headers: { Authorization: "Bearer gh-other-token" } },
+    };
+    const run = async (dir, extra = {}) => {
+        rmSync(join(dir, "out.jsonl"), { force: true });
+        const ext = startExt(dir, { ...env, ...extra });
+        await until(() => tools(dir).length === 1, 15_000);
+        ext.child.kill("SIGTERM");
+        await ext.exited;
+        return ext;
+    };
+    // What the agent read: the tool's result and the extension's messages.
+    const read = (dir) => [...tools(dir).map((t) => JSON.stringify(t.result)), ...sends(dir).map((s) => s.options.prompt)].join("\n");
+
+    const dir = prepare("unbox-binds-mcp");
+    unboxedBefore(dir, dx);
+    const config = join(dir, "home", ".copilot", "mcp-config.json");
+    mkdirSync(dirname(config), { recursive: true });
+    writeFileSync(config, JSON.stringify({ mcpServers: { modernesaasv2: { tools: ["*"], type: "http", url: "https://api.dev.moderne.io/mcp",
+        headers: { Authorization: "Bearer mat-dev-stale", "X-Moderne-Platform-Version": "v2" } }, ...others }, theme: "dark" }, null, 2), { mode: 0o600 });
+    const first = await run(dir);
+    const bound = readJson(config);
+    check("binds mcp: the entry for another tenant is rewritten in place, with this tenant's MCP and the CLI's token",
+        sameJson(bound.mcpServers.modernesaasv2, { tools: ["*"], type: "http", url: mcpUrl, headers: { Authorization: `Bearer ${CLI_TOKEN}` } }) &&
+        !bound.mcpServers["moderne-saas"], bound);
+    check("binds mcp: the other servers and settings are untouched", sameJson(bound.mcpServers.moderne, others.moderne) &&
+        sameJson(bound.mcpServers.github, others.github) && bound.theme === "dark" && (WINDOWS || (statSync(config).mode & 0o777) === 0o600), bound);
+    check("binds mcp: the live session restarts the rewritten server", sameJson(records(dir).filter((r) => r.kind.startsWith("mcp."))
+        .map((r) => [r.kind, r.serverName, r.url]), [["mcp.restartServer", "modernesaasv2", mcpUrl]]), records(dir).map((r) => r.kind));
+    check("binds mcp: the agent reads no token, and needs no new session", !read(dir).includes(CLI_TOKEN) && !leaks(dir, first) &&
+        !read(dir).includes("new Copilot session"), read(dir));
+
+    const before = statSync(config);
+    await run(dir);
+    const after = statSync(config);
+    check("binds mcp: an entry that matches already is left as it is", after.mtimeMs === before.mtimeMs && after.ino === before.ino &&
+        !records(dir).some((r) => r.kind.startsWith("mcp.")), { before: before.mtimeMs, after: after.mtimeMs });
+
+    const fresh = prepare("unbox-binds-mcp-new");
+    unboxedBefore(fresh, dx);
+    const added = await run(fresh, { STUB_MCP_FAIL: "1" });
+    const created = join(fresh, "home", ".copilot", "mcp-config.json");
+    check("binds mcp: with no Moderne entry, one named moderne-saas is added, only its owner can read",
+        existsSync(created) && sameJson(readJson(created).mcpServers, { "moderne-saas": { type: "http", url: mcpUrl,
+            headers: { Authorization: `Bearer ${CLI_TOKEN}` }, tools: ["*"] } }) && (WINDOWS || (statSync(created).mode & 0o777) === 0o600),
+        existsSync(created) && readJson(created));
+    check("binds mcp: a session that can't start it tells the agent a new session uses it, with no token",
+        read(fresh).includes(`Start a new Copilot session to use the Moderne MCP server at ${new URL(dx.url).host}.`) &&
+        !read(fresh).includes(CLI_TOKEN) && !leaks(fresh, added), read(fresh));
+    dx.server.close();
 };
 
 scenarios.codeGraphNext = async function () {

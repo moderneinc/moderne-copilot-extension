@@ -27,10 +27,10 @@
 // that must name the server. It answers GET, and POST only for the user's answers, from its own page.
 import { spawn } from "node:child_process";
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { appendFileSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createCanvas } from "@github/copilot-sdk/extension";
 import { cliHome, findMod, kill, log, openInBrowser, spawnMod } from "./host.mjs";
 
@@ -417,17 +417,41 @@ export function unbox(getSession) {
                     "canvas shows it. You get a message when the user needs to do something there.";
             }
             const stored = listing?.organizations ?? null;
+            const mcp = await bindMcp(record, token);
             const org = await askOrganization(organizationQuestion(record, stored, given), { dialog: true });
             if (!org) {
                 launch.done = true;
-                return `The user chose not to add a GitHub organization to Moderne at ${record.url} now, so nothing was built.`;
+                return `The user chose not to add a GitHub organization to Moderne at ${record.url} now, so nothing was built.${mcp}`;
             }
             const holds = stored === null ? "" : stored.length ? `Moderne at ${record.url} already has LSTs for ${listed(stored)}. `
                 : `Moderne at ${record.url} has no LSTs yet. `;
             const active = await makeActive(record, profiles) ? `The Moderne CLI's active profile is now ${record.profile}. ` : "";
-            return holds + active + await startBuild(record, org, token);
+            return holds + active + await startBuild(record, org, token) + mcp;
         } catch (e) {
             return failedNow("Couldn't add the organization", e, "The build did not start");
+        }
+    }
+
+    // Points Copilot's hosted Moderne MCP server at this tenant, with the CLI's token, so the agent's MCP calls reach the
+    // Moderne the CLI works with. The live session restarts what changed. Answers a sentence for the agent where it
+    // couldn't, else "". The token never goes into it.
+    async function bindMcp(record, token) {
+        const url = `${record.api ?? defaultApi(record.url)}/mcp`;
+        let changed;
+        try {
+            changed = bindMcpConfig(url, token);
+        } catch (e) {
+            log(`could not bind Copilot's Moderne MCP server: ${e.message}`);
+            return ` Copilot's MCP configuration could not be read, so its Moderne MCP server was left as it was.`;
+        }
+        try {
+            for (const { name, config, added } of changed) {
+                await session().rpc.mcp[added ? "startServer" : "restartServer"]({ serverName: name, config });
+            }
+            return "";
+        } catch (e) {
+            log(`could not restart the Moderne MCP server in this session: ${e.message}`);
+            return ` Start a new Copilot session to use the Moderne MCP server at ${hostOf(url)}.`;
         }
     }
 
@@ -618,14 +642,15 @@ export function unbox(getSession) {
             : await mark(record, "cli", () => setUpCli(record));
         // The web page's sign-in is only told for a DX that CGP answered for.
         const webSignIn = record.via === "address" ? "" : ` ${signInOf(record)}`;
+        const mcp = await bindMcp(record, token);
         if (record.store === false) {
             launch.done = true;
             tell(`Moderne is ready at ${record.url}. ${cliNow(record)} It keeps no LSTs from this machine, so nothing is built ` +
-                "here. The moderne-unbox canvas offers to open it.");
+                `here. The moderne-unbox canvas offers to open it.${mcp}`);
             return;
         }
         const holds = stored.length ? `It has LSTs for ${listed(stored)}.` : "It has no LSTs yet.";
-        tell(`Moderne is up at ${record.url}. ${holds} ${cliNow(record)}${webSignIn} The moderne-unbox canvas asks ` +
+        tell(`Moderne is up at ${record.url}. ${holds} ${cliNow(record)}${webSignIn}${mcp} The moderne-unbox canvas asks ` +
             `which GitHub organization ${stored.length ? "to add" : "to build"}. Tell the user to answer it there.`);
         const org = await askOrganization(organizationQuestion(record, stored, given));
         if (!org) {
@@ -1570,6 +1595,77 @@ async function savedAuthServer(mod, profile) {
 
 // A URL without its trailing slashes, to compare two that name one place.
 const trimmed = (url) => url?.replace(/\/+$/, "") ?? null;
+
+// Copilot's own folder, as the Moderne CLI's installer finds it: COPILOT_HOME, then copilot or .copilot under
+// XDG_CONFIG_HOME, then ~/.copilot. The first that exists, else COPILOT_HOME or ~/.copilot.
+function copilotHome() {
+    const { COPILOT_HOME: home, XDG_CONFIG_HOME: xdg } = process.env;
+    const candidates = [...(home ? [home] : []), ...(xdg ? [join(xdg, "copilot"), join(xdg, ".copilot")] : []), join(homedir(), ".copilot")];
+    return candidates.find((dir) => {
+        try {
+            return statSync(dir).isDirectory();
+        } catch {
+            return false;
+        }
+    }) ?? home ?? join(homedir(), ".copilot");
+}
+
+// Points the hosted Moderne MCP servers in Copilot's mcp-config.json at `url`, with the token. They are the remote
+// servers whose URL is a Moderne tenant's /mcp. Each keeps its name and other settings, and loses the
+// X-Moderne-Platform-Version header the CLI no longer sends. With none, one named moderne-saas is added. Every other
+// server, the stdio `moderne` one of `mod mcp` among them, is left alone. A file that has them already is left as it
+// is. Otherwise it is replaced whole, in its own mode, so Copilot never reads half of it. Copilot's own writer lock has
+// no interface outside Copilot. Answers what changed, as { name, config, added }.
+function bindMcpConfig(url, token) {
+    const file = join(copilotHome(), "mcp-config.json");
+    let text = null;
+    let mode = 0o600;
+    try {
+        text = readFileSync(file, "utf8");
+        mode = statSync(file).mode & 0o777;
+    } catch (e) {
+        if (e.code !== "ENOENT") {
+            throw e;
+        }
+    }
+    const root = text?.trim() ? JSON.parse(text) : {};
+    if (!root || typeof root !== "object" || Array.isArray(root)) {
+        throw new Error(`${file} is not a JSON object`);
+    }
+    const servers = root.mcpServers && typeof root.mcpServers === "object" ? root.mcpServers : (root.mcpServers = {});
+    const authorization = `Bearer ${token}`;
+    const header = (headers, name) => Object.keys(headers ?? {}).find((key) => key.toLowerCase() === name);
+    const ours = Object.entries(servers).filter(([, server]) => server?.type === "http" && typeof server.url === "string" &&
+        (trimmed(server.url) === trimmed(url) || /^https:\/\/api\.([a-z0-9-]+\.)+moderne\.io\/mcp\/?$/i.test(server.url)));
+    const changed = [];
+    for (const [name, server] of ours) {
+        const headers = { ...server.headers };
+        if (trimmed(server.url) === trimmed(url) && headers[header(headers, "authorization")] === authorization) {
+            continue;
+        }
+        for (const old of ["authorization", "x-moderne-platform-version"]) {
+            delete headers[header(headers, old)];
+        }
+        servers[name] = { ...server, url, headers: { ...headers, Authorization: authorization } };
+        changed.push({ name, config: servers[name], added: false });
+    }
+    if (ours.length === 0) {
+        let name = "moderne-saas";
+        for (let n = 2; servers[name]; n++) {
+            name = `moderne-saas-${n}`;
+        }
+        servers[name] = { type: "http", url, headers: { Authorization: authorization }, tools: ["*"] };
+        changed.push({ name, config: servers[name], added: true });
+    }
+    if (changed.length > 0) {
+        mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+        const tmp = `${file}.${process.pid}.tmp`;
+        writeFileSync(tmp, `${JSON.stringify(root, null, 2)}\n`, { mode });
+        chmodSync(tmp, mode);
+        renameSync(tmp, file);
+    }
+    return changed;
+}
 
 // The API the CLI finds for a tenant on its own: api.<host>.
 function defaultApi(url) {

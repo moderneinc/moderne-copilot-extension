@@ -47,6 +47,8 @@ A `mod` with profiles keeps each Moderne in a profile of its own, so unboxing ne
 
 An older `mod` has no profiles. If it is signed in to another Moderne, the canvas asks whether to switch it. A message tells you so. Tell the user to answer it there.
 
+Copilot's Moderne MCP server follows the same Moderne. Once the CLI is signed in, the extension points that server at this Moderne, with the CLI's sign-in, and restarts it in this session. If a message says to start a new Copilot session for it, tell the user. Until then its tools reach the Moderne they reached before.
+
 Tell the user about each step in a sentence of your own. The extension's messages start with `[Moderne]`, which only tells you they come from the extension and not from the user. Never write that tag to the user. Never print a token.
 
 For a token, the message that says Moderne is up says how the user signs in to Moderne's web page. They sign in to the CLI the same way. For an address, the user knows how they sign in, so the message doesn't say. A Moderne the Code Genome Project starts now lets them sign in with their GitHub account. While it holds only public code, anyone with a GitHub account can sign in. Once it holds private code, only members of the GitHub organizations that code comes from can sign in. A Moderne it started before has an admin user instead. The message names that user. The canvas has its password and copies it for the user. Don't ask for the password. Never print it. A Moderne the Code Genome Project didn't start takes the account Moderne gave the user.

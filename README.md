@@ -43,6 +43,15 @@ An existing customer gives the address of their Moderne, such as `acme.moderne.i
 
 Calling `moderne_unbox` again adds another organization. Once the Moderne CLI is signed in to a Moderne this machine unboxed, the tool needs no token and doesn't call CGP. It reads the store's `repos.csv` with the CLI's own token, asks which organization to add, and starts its build. It asks in the host's dialog where there is one. Accept builds the organization. Decline or Cancel builds none. A 401 from the store signs the CLI in again first. Then the canvas asks. A 403 stops with the message about `lst:publish`. A build makes DX's profile the active one again, where another was made active since. Every organization builds in the same folder, `~/moderne/<name>`, since `--sync-csv` clones and deletes one repository at a time. DX keeps the other organizations' rows, and `--organization` builds only the one added. The code graph canvas draws each build in turn. While a build runs, the tool starts no other, and says so.
 
+### Copilot's Moderne MCP server
+
+Once the CLI is signed in, the tool binds Copilot's hosted Moderne MCP server to the same tenant, so the agent's MCP calls reach the Moderne the CLI works with. It does so when the tool is called again too.
+
+- Copilot keeps its MCP servers in `mcp-config.json`, in the folder the CLI's installer uses: `COPILOT_HOME`, then `copilot` or `.copilot` under `XDG_CONFIG_HOME`, then `~/.copilot`. The hosted Moderne servers there are the `http` ones whose URL is a Moderne tenant's `/mcp`, such as `https://api.dev.moderne.io/mcp`. Each is pointed at this tenant's API with `/mcp`, with `Authorization: Bearer` and the token `mod config get tenant.authorization --reveal` gives in the DX's profile. It keeps its name and its other settings. The `X-Moderne-Platform-Version` header goes, since the CLI no longer sends it (moderne-cli#5406). With no such server, one named `moderne-saas` is added. The stdio `moderne` server, `mod mcp`, and every other server stay as they are.
+- A file whose servers match already isn't written. Otherwise it is written whole to a file beside it, in its own mode, and moved into place, so Copilot never reads half of it. Copilot's own writer lock, `.mcp-writer.lock`, has no interface outside Copilot.
+- Copilot reads `mcp-config.json` for new sessions. The tool also restarts the changed servers in this session, with `session.rpc.mcp.restartServer`, or `startServer` for one it added. Where the session can't, the agent hears that a new Copilot session uses the Moderne MCP server.
+- The token never reaches the agent or the logs.
+
 Each Moderne is recorded in `dx/<name>.json` under the Moderne CLI's home, which only its owner can read. It names the organizations this machine built and the latest build. It also has what CGP said about signing in to the DX: `"signIn": "github"`, or the admin user and its password. It keeps the CGP token only until the DX is ready. A Copilot session that stops before the CLI is set up picks the launch up again when it starts.
 
 `MODERNE_DX_CGP_URL` points the tool at another Code Genome Project, as it does for DX.
