@@ -39,6 +39,18 @@ if (["config", "publish", "login", "graphql"].includes(args[0]) && !state.profil
 }
 const profile = state.profiles[inEffect];
 
+// `mod copilot chat <path> --prompt @<file>`: logs its arguments, the folder it runs in, the changeset and profile in its
+// environment, and the prompt the file holds, then exits.
+if (args[0] === "copilot" && args[1] === "chat") {
+    const at = args.indexOf("--prompt");
+    const given = at >= 0 ? args[at + 1] : null;
+    const prompt = given?.startsWith("@") ? fs.readFileSync(given.slice(1), "utf8") : given;
+    log(`copilot chat ${JSON.stringify(args)} cwd=${JSON.stringify(process.cwd())} ` +
+        `parent=${process.env.MOD_PARENT_CHANGESET ?? "none"} profile=${process.env.MODERNE_PROFILE || "none"} ` +
+        `inbox=${process.env.MOD_AGENT_INBOX ?? "none"} prompt=${JSON.stringify(prompt)}`);
+    process.exit(0);
+}
+
 // `mod graphql -f name=value ... -`: answers from FAKE_GRAPHQL_DIR/<id>.json (the changeset query),
 // FAKE_GRAPHQL_DIR/pulls-<commit>.json, or FAKE_GRAPHQL_DIR/board-<id>-<after, or first>.json (a board's
 // page), after FAKE_GRAPHQL_DELAY_MS. FAKE_GRAPHQL_FAIL=1 answers with an error.

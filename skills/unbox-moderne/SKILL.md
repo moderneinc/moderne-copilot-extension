@@ -1,6 +1,6 @@
 ---
 name: unbox-moderne
-description: Unbox a Moderne for a GitHub organization, or add another organization to it. Finds the Moderne DX of the user's Code Genome Project token, or connects to the Moderne the user already has, sets up the Moderne CLI for it, builds the organization's LSTs on this machine and draws the build. Use when the user asks to unbox, set up, initialize, create, start or provision Moderne, or Moderne DX, for a GitHub organization, or to add an organization to their Moderne.
+description: Unbox a Moderne for a GitHub organization, or add another organization to it. Finds the Moderne DX of the user's Code Genome Project token, or connects to the Moderne the user already has, sets up the Moderne CLI for it, builds the organization's LSTs on this machine and draws the build. Use when the user asks to unbox, set up, initialize, create, start or provision Moderne, or Moderne DX, for a GitHub organization, or to add an organization to their Moderne. Also use it when the user asks for a Moderne session on this machine, including one that repeats, such as "every 6 hours" or "keep watching".
 ---
 
 # Unbox a Moderne
@@ -64,7 +64,17 @@ The first build's message reminds you. Later builds don't.
 
 ## When it is done
 
-The code graph canvas offers to open Moderne in the browser. It also offers a few `mod copilot chat` sessions to start, such as fixing vulnerable dependencies. For a Moderne with an admin user, it copies the password too. When the user picks a session, a message from the extension says which. Help them start it.
+The code graph canvas offers to open Moderne in the browser. It also offers a few `mod copilot chat` sessions to start, such as fixing vulnerable dependencies. For a Moderne with an admin user, it copies the password too. When the user picks a session, the extension starts it as `moderne_start_session` does. A message from the extension says where it started and how to watch it. Relay it.
+
+## Start a Moderne session
+
+When the user asks for a Moderne session, call `moderne_start_session` with the goal in their words. That includes a session that repeats or keeps watching, such as "watch for vulnerabilities every 6 hours". Pass `every` for it, such as `6h`. Never use Copilot's own child sessions or scheduled tasks for a Moderne session.
+
+The tool starts `mod copilot chat` on this machine in a terminal of its own, so the session is Moderne's and keeps running. Its first pass runs at once. A session with `every` then repeats on that interval. It uses the working set and the CLI profile of the Moderne this machine unboxed. Pass `workingSet` when the user names another folder.
+
+Relay what the tool answers. It says where the session runs. It names the changeset the session's passes fill, and opens the `moderne-changeset` canvas on it. The first time, it also says how to watch the session in the Copilot app. Give the user those steps once.
+
+A session that must outlive this laptop belongs on a team machine. The `moderne-sessions` skill covers that.
 
 ## If something fails
 

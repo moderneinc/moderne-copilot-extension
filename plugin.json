@@ -1,6 +1,6 @@
 {
   "name": "moderne",
-  "description": "Unbox a Moderne for a GitHub organization and watch its first build, follow the agents working on a Moderne changeset, and set up long-lived mod copilot chat sessions.",
+  "description": "Unbox a Moderne for a GitHub organization and watch its first build. Follow the agents working on a Moderne changeset. Start long-lived mod copilot chat sessions on this machine or on team machines.",
   "version": "0.2.0",
   "author": { "name": "Moderne" },
   "extensions": "extensions",

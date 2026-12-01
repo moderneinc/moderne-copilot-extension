@@ -20,6 +20,9 @@
 // The moderne-code-graph canvas is in code-graph.mjs. It draws what `mod build --code-graph`
 // parses in a working set, while it parses it.
 //
+// The moderne_start_session tool is in sessions.mjs. It starts a long-lived mod copilot chat session on this
+// machine, in a terminal of its own. The code graph canvas's session buttons start one the same way.
+//
 // The moderne_unbox tool and the moderne-unbox canvas are in unbox.mjs. They find the Moderne DX of a
 // Code Genome Project token, set up the Moderne CLI for it and start the build of a GitHub
 // organization on this machine.
@@ -38,6 +41,7 @@ import { createInterface } from "node:readline";
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
 import { codeGraphCanvas } from "./code-graph.mjs";
 import { cliHome, findMod, kill, log, spawnMod, wentWrong } from "./host.mjs";
+import { moderneSessions } from "./sessions.mjs";
 import { launchOf, unbox } from "./unbox.mjs";
 
 const RESCAN_MS = 5_000; // watch events can be missed
@@ -251,6 +255,7 @@ let stopping = false;
 
 // The session exists only once it has joined, so the unbox tool and canvas read it through this.
 const unboxer = unbox(() => session);
+const sessions = moderneSessions(() => session);
 
 const session = await joinSession({
     tools: [{
@@ -264,7 +269,7 @@ const session = await joinSession({
             required: ["changeset"],
         },
         handler: (args) => attach(args?.changeset),
-    }, unboxer.tool],
+    }, unboxer.tool, sessions.tool],
     canvases: [createCanvas({
         id: "moderne-changeset",
         displayName: "Moderne changeset",
@@ -282,7 +287,7 @@ const session = await joinSession({
             panels.delete(instanceId);
             release(id);
         },
-    }), codeGraphCanvas(log, { getSession: () => session, launchOf }), unboxer.canvas],
+    }), codeGraphCanvas(log, { getSession: () => session, launchOf, startSession: sessions.start }), unboxer.canvas],
 });
 
 session.on("user.message", (event) => {

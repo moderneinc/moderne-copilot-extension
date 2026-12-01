@@ -51,7 +51,7 @@ export function spawnMod(mod, args, options = {}) {
 }
 
 // A command for cmd.exe as one line, each part quoted when it needs it.
-function commandLine(parts) {
+export function commandLine(parts) {
     return parts.map((part) => (/^[\w@+=:,./\\-]+$/.test(part) ? part : `"${part}"`)).join(" ");
 }
 
