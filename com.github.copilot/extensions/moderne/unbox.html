@@ -1,12 +1,8 @@
 <!doctype html>
 <!--
-  The moderne-unbox canvas: a Moderne coming up for this Copilot session. The Moderne mark breathes while
-  the launch works, and the status below it says what is happening now. Where Copilot shows no dialogs, the page
-  asks the user's questions itself, and the note above a question says what was wrong with the last answer.
-  While the Moderne CLI signs in, it shows the code to enter and opens the sign-in page. Once Moderne is
-  ready it says how to sign in to it. For a DX with an admin user, it copies the password.
-  unbox.mjs serves it and four routes: status (GET), and answer, open and sign-in (POST, from this page
-  only). Its colours follow the Copilot app's surface and text, light or dark. The mark is the design
+  The moderne-unbox canvas: a Moderne coming up for this Copilot session, and the user's questions where Copilot
+  shows no dialogs. unbox.mjs serves it and four routes: status (GET), and answer, open and sign-in (POST, from this
+  page only). Its colours follow the Copilot app's surface and text, light or dark. The mark is the design
   system's (@moderneinc/design-system-logos 7.9.0, marks/moderne), the one the code graph canvas ends on.
 -->
 <html lang="en">
@@ -124,7 +120,7 @@
   <div id="ready" hidden>
     <div class="row">
       <button type="button" class="primary" id="open">Open Moderne</button>
-      <button type="button" class="quiet copy" id="copy" hidden>Copy the password</button>
+      <button type="button" class="quiet copy" hidden>Copy the password</button>
     </div>
     <p class="signin" id="signin">Sign in with the account Moderne gave you.</p>
   </div>
@@ -160,8 +156,6 @@ function show(status) {
     document.querySelectorAll(".copy").forEach((button) => (button.hidden = !password));
   }
   if (status.phase === "ready") {
-    // People sign in to a DX the Code Genome Project starts now with GitHub. One it started before has an admin user.
-    // Others sign in as Moderne set them up.
     $("signin").textContent = status.signIn === "github" ? "Sign in with GitHub."
       : status.admin ? `Sign in as ${status.admin.name}.` : "Sign in with the account Moderne gave you.";
     // The user of a Moderne they gave the address of knows how they sign in to it.
@@ -188,7 +182,6 @@ function showQuestion(question) {
     label.textContent = field.label;
     const input = document.createElement("input");
     input.name = field.id;
-    input.type = field.secret ? "password" : "text";
     input.required = true;
     input.spellcheck = false;
     input.autocapitalize = "off";
@@ -205,7 +198,6 @@ function showQuestion(question) {
     button.type = i === 0 ? "submit" : "button";
     button.className = i === 0 ? "primary" : "";
     button.textContent = choice.label;
-    button.dataset.choice = choice.id;
     if (i > 0) {
       button.addEventListener("click", () => send(question, choice.id));
     }

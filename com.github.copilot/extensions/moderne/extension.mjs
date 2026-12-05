@@ -1,5 +1,6 @@
-// Moderne extension for GitHub Copilot. It hands this session the messages that agents on a Moderne
-// changeset send it with `mod agent send`, and it shows a changeset's activity in a canvas.
+// The extension's entry point: messages between agents on a Moderne changeset, the moderne_attach tool and
+// the moderne-changeset canvas. It joins the session with the tools and canvases of unbox.mjs, sessions.mjs
+// and code-graph.mjs too.
 //
 // Messages arrive in an inbox directory that mod owns: the one in MOD_AGENT_INBOX when
 // `mod copilot chat` started Copilot, or the one the moderne_attach tool makes when it starts
@@ -14,33 +15,21 @@
 // `mod agent close` the sessions recorded for a Copilot session whose folder there is gone, which is
 // how a deleted one leaves it.
 //
-// The moderne-changeset canvas is canvas.html, served from a loopback server, and reads Moderne
-// through `mod graphql` with the fixed queries below.
+// The canvas is canvas.html, served from a loopback server. It reads Moderne only through
+// `mod graphql` with the fixed queries below.
 //
-// The moderne-code-graph canvas is in code-graph.mjs. It draws what `mod build --code-graph`
-// parses in a working set, while it parses it.
-//
-// The moderne_start_session tool is in sessions.mjs. It starts a long-lived mod copilot chat session on this
-// machine, in a terminal of its own. The code graph canvas's session buttons start one the same way.
-//
-// The moderne_unbox tool and the moderne-unbox canvas are in unbox.mjs. They find the user's Moderne
-// from a Code Genome Project token or the address of a Moderne they have, set up the Moderne CLI for
-// it and start the build of a GitHub organization on this machine.
-//
-// stdout is Copilot's JSON-RPC channel, so this never prints. Logs go to stderr, which Copilot
-// keeps in its logs directory.
-import { randomBytes, timingSafeEqual } from "node:crypto";
+// stdout is Copilot's JSON-RPC channel, so this never prints. Logs go to stderr.
 import {
     closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, watch,
     writeFileSync,
 } from "node:fs";
-import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
+import { canvasViews, serveCanvas } from "./canvas-server.mjs";
 import { codeGraphCanvas } from "./code-graph.mjs";
-import { cliHome, findMod, kill, log, spawnMod, wentWrong } from "./host.mjs";
+import { cliHome, failure, findMod, kill, log, spawnMod, wentWrong } from "./host.mjs";
 import { moderneSessions } from "./sessions.mjs";
 import { launchOf, unbox } from "./unbox.mjs";
 
@@ -54,12 +43,13 @@ const STOP_GRACE_MS = 3_000; // Copilot kills an extension 5 seconds after SIGTE
 const CANVAS_PAGE = new URL("./canvas.html", import.meta.url);
 // What `mod agent close --json` answers when Moderne has the session closed: by it, before it, or never there.
 const CLOSED_RESULTS = ["CLOSED", "ALREADY_ENDED", "NOT_FOUND"];
+const NO_MOD = "Cannot find the Moderne CLI. Install mod, or put it on the PATH.";
 
 // What the canvas reads, and all it may read. ε is the Global Organization, whose changesets are
 // every changeset the user can see. Rows take the fields Moderne's Activity view does: exported
 // data tables, visualizations, and commit jobs with their tallies. Agents are read on the changeset
 // and on each one under it, since an agent can join several. Of each changeset's message board only
-// the count is read here; BOARD reads one board when the page opens it. Messages to agents are not
+// the count is read here. BOARD reads one board when the page opens it. Messages to agents are not
 // read: the Copilot session that sent one already shows it.
 // pullRequestStatus asks the SCM once per open pull request, so only PULL_REQUESTS reads it, for
 // one commit job when the page asks.
@@ -175,8 +165,7 @@ query ModernePullRequests($id: ID!, $commit: ID!) {
 
 fragment PullRequest on PullRequestStatus { state mergeable buildState review { reviewDecision } }`;
 
-// One changeset's message board, read when the page opens it: the team's name, the topics, and the
-// messages in the order posted, 100 at a time.
+// One changeset's message board, read when the page opens it, 100 messages at a time.
 const BOARD = `
 query ModerneBoard($id: ID!, $after: String) {
   organization(id: "ε") {
@@ -243,51 +232,44 @@ query($id: ID!, $after: String, $where: MessageBoardMessageWhereInput) {
 }`;
 
 const inboxes = new Map(); // inbox directory -> { watcher, timer }
-const attached = new Map(); // changeset id -> { child, address: Promise<string> }
+const attached = new Map(); // changeset id -> { child, inbox, address: Promise<string> }
 const pending = new Map(); // messageId from session.send -> path of the message's .taken.json
 const recent = []; // latest user.message ids, for one that arrives before session.send returns
-const views = new Map(); // changeset id -> Promise<{ server, url }> of the server showing it
-const panels = new Map(); // canvas instanceId -> changeset id it shows
 const reads = new Map(); // read key -> Promise of its answer, so one mod process serves every asker
+// Panels showing the same changeset share its server, so opening it again, from any panel, answers with the same URL.
+const changesetViews = canvasViews((id) => serveCanvas(`changeset ${id}`, (request) => respond(request, id)));
 const failedCloses = new Map(); // session address -> closes that failed in a row, in this process
 let sweeping = false;
 let stopping = false;
 
-// The session exists only once it has joined, so the unbox tool and canvas read it through this.
+// The session exists only once it has joined, so the other tools and canvases read it through this.
 const unboxer = unbox(() => session);
-const sessions = moderneSessions(() => session);
+const sessionStarter = moderneSessions(() => session);
+
+// The input of both the moderne_attach tool and the moderne-changeset canvas.
+const CHANGESET_INPUT = {
+    type: "object",
+    properties: {
+        changeset: { type: "string", description: "The changeset id, such as 20261027120000-AbCdE." },
+    },
+    required: ["changeset"],
+};
 
 const session = await joinSession({
     tools: [{
         name: "moderne_attach",
         description: "Attach this session to a Moderne changeset so other agents on it can message you. Returns your address.",
-        parameters: {
-            type: "object",
-            properties: {
-                changeset: { type: "string", description: "The changeset id, such as 20261027120000-AbCdE." },
-            },
-            required: ["changeset"],
-        },
+        parameters: CHANGESET_INPUT,
         handler: (args) => attach(args?.changeset),
-    }, unboxer.tool, sessions.tool],
+    }, unboxer.tool, sessionStarter.tool],
     canvases: [createCanvas({
         id: "moderne-changeset",
         displayName: "Moderne changeset",
         description: "A Moderne changeset, the changesets under it, the agents working on each and their message boards, read live.",
-        inputSchema: {
-            type: "object",
-            properties: {
-                changeset: { type: "string", description: "The changeset id, such as 20261027120000-AbCdE." },
-            },
-            required: ["changeset"],
-        },
+        inputSchema: CHANGESET_INPUT,
         open: openCanvas,
-        onClose: ({ instanceId }) => {
-            const id = panels.get(instanceId);
-            panels.delete(instanceId);
-            release(id);
-        },
-    }), codeGraphCanvas(log, { getSession: () => session, launchOf, startSession: sessions.start }), unboxer.canvas],
+        onClose: ({ instanceId }) => changesetViews.close(instanceId),
+    }), codeGraphCanvas(log, { getSession: () => session, launchOf, startSession: sessionStarter.start }), unboxer.canvas],
 });
 
 session.on("user.message", (event) => {
@@ -308,14 +290,12 @@ if (process.env.MOD_AGENT_INBOX) {
     watchInbox(process.env.MOD_AGENT_INBOX);
 }
 
-// The Moderne sessions this Copilot session attached to before are picked up again at once.
 for (const { changeset, session: id } of recorded()) {
     if (!attached.has(changeset)) {
         resume(changeset, id);
     }
 }
 
-// The Moderne sessions of Copilot sessions deleted on this machine are closed now, and every hour.
 const sweeper = setInterval(sweepNow, SWEEP_MS);
 sweepNow();
 
@@ -336,7 +316,7 @@ async function shutdown(reason) {
     stopping = true;
     log(`stopping: ${reason}`);
     clearInterval(sweeper);
-    [...inboxes.keys()].forEach((dir) => unwatchInbox(dir));
+    [...inboxes.keys()].forEach(unwatchInbox);
     const entries = [...attached.values()];
     await Promise.all(entries.map(({ child }) => stop(child)));
     // A child's close event, which also removes its inbox, can come after this process exits.
@@ -350,8 +330,22 @@ function changesetIdOf(changeset) {
     return /^\w[\w.-]*$/.test(id) ? id : null;
 }
 
+function notAChangesetId(changeset) {
+    return `"${String(changeset ?? "").trim()}" is not a changeset id, such as 20261027120000-AbCdE.`;
+}
+
 function isSessionId(id) {
     return typeof id === "string" && /^\w[\w-]*$/.test(id);
+}
+
+// The <id> of a file named <id>.json, or null.
+function jsonStem(name) {
+    return name.endsWith(".json") ? name.slice(0, -".json".length) : null;
+}
+
+// A warning in the session's timeline.
+function warn(message) {
+    session.log(message, { level: "warning" }).catch(() => {});
 }
 
 // The records of the Moderne sessions each Copilot session on this machine attached to, one file each.
@@ -408,6 +402,11 @@ function recorded() {
     return (file && readRecord(file)?.sessions) || [];
 }
 
+// The id of the session this Copilot session recorded on the changeset, if any.
+function recordedSession(changeset) {
+    return recorded().find((e) => e.changeset === changeset)?.session;
+}
+
 // Records the session attach opened or picked up on the changeset, in place of the one before. The
 // record also names the sessions home, which a record written before lacks.
 function remember(changeset, id) {
@@ -453,7 +452,7 @@ async function sweep() {
             return; // no record yet
         }
         for (const name of names) {
-            const id = name.endsWith(".json") ? name.slice(0, -".json".length) : null;
+            const id = jsonStem(name);
             const file = join(recordsDir(), name);
             const record = isSessionId(id) && id !== session.sessionId ? readRecord(file) : null;
             if (stopping || !record?.sessionsHome || resolve(record.sessionsHome) !== home || existsSync(join(home, id))) {
@@ -486,44 +485,23 @@ async function closeSession({ changeset, session: id }, copilotSession) {
     failedCloses.set(address, failed);
     log(`could not close ${address} of deleted Copilot session ${copilotSession} (${failed} in a row): ${error}`);
     if (failed === WARN_AFTER_FAILED_CLOSES && !stopping) {
-        session.log(`Moderne session ${address}, left by a deleted Copilot session, could not be closed: ${error}`,
-            { level: "warning" }).catch(() => {});
+        warn(`Moderne session ${address}, left by a deleted Copilot session, could not be closed: ${error}`);
     }
     return false;
 }
 
 // Runs `mod agent close <address> --json`, and answers with its result, or the error when it has none.
 function runClose(address) {
-    return new Promise((answer) => {
-        const mod = findMod();
-        if (!mod) {
-            return answer({ error: "Cannot find the Moderne CLI. Install mod, or put it on the PATH." });
+    return new Promise((answer) => runMod(["agent", "close", address, "--json"], undefined, CLOSE_TIMEOUT_MS, (run) => {
+        if (run.error !== undefined) {
+            return answer({ error: run.error });
         }
-        const child = spawnMod(mod, ["agent", "close", address, "--json"]);
-        let out = "";
-        let err = "";
-        let timedOut = false;
-        child.stdout.on("data", (data) => (out += data));
-        child.stderr.on("data", (data) => (err += data));
-        child.stdin.on("error", () => {});
-        child.stdin.end();
-        const timer = setTimeout(() => {
-            timedOut = true;
-            kill(child);
-        }, CLOSE_TIMEOUT_MS);
-        child.on("error", (e) => {
-            clearTimeout(timer);
-            answer({ error: e.message });
+        const result = run.code === 0 ? run.out.split(/\r?\n/).map(closeResult).find(Boolean) : undefined;
+        answer(result ? { result } : {
+            error: run.timedOut ? `mod agent close did not finish within ${CLOSE_TIMEOUT_MS / 1000} seconds.` :
+                wentWrong(run.err) || `mod agent close exited with ${run.code}.`,
         });
-        child.on("close", (code) => {
-            clearTimeout(timer);
-            const result = code === 0 ? out.split(/\r?\n/).map(closeResult).find(Boolean) : undefined;
-            answer(result ? { result } : {
-                error: timedOut ? `mod agent close did not finish within ${CLOSE_TIMEOUT_MS / 1000} seconds.` :
-                    wentWrong(err) || `mod agent close exited with ${code}.`,
-            });
-        });
-    });
+    }));
 }
 
 function closeResult(line) {
@@ -608,7 +586,7 @@ function scan(dir) {
         }
     }
     for (const name of names) {
-        const id = name.endsWith(".json") ? name.slice(0, -".json".length) : null;
+        const id = jsonStem(name);
         if (id && !/\.(sent|failed|taken)$/.test(id) && !names.has(`${id}.sent.json`) && !names.has(`${id}.failed.json`)) {
             deliver(dir, id).catch((e) => log(`could not deliver ${id}: ${e}`));
         }
@@ -663,14 +641,12 @@ function writeJson(path, value) {
 async function attach(changeset) {
     const id = changesetIdOf(changeset);
     if (!id) {
-        return failure("Couldn't attach",
-            `"${String(changeset ?? "").trim()}" is not a changeset id, such as 20261027120000-AbCdE.`);
+        return failure("Couldn't attach", notAChangesetId(changeset));
     }
     let address;
     try {
         if (!attached.has(id)) {
-            // The session this Copilot session attached to on the changeset before, picked up again.
-            attached.set(id, start(id, recorded().find((e) => e.changeset === id)?.session));
+            attached.set(id, start(id, recordedSession(id)));
         }
         address = await attached.get(id).address;
     } catch (e) {
@@ -678,11 +654,11 @@ async function attach(changeset) {
     }
     return `Attached to changeset ${id} as ${address}.\n` +
         "Messages to this address arrive here as user messages. When you message another session with " +
-        "`mod agent send`, name this address so it can answer.\n\n" + reading(id);
+        "`mod agent send`, name this address so it can answer.\n\n" + howToRead(id);
 }
 
 // How the agent reads the changeset, its children and their message boards with mod graphql.
-function reading(id) {
+function howToRead(id) {
     const command = (variables, query) => `    mod graphql ${variables} '${query.replaceAll("\n", "\n      ")}'`;
     return [
         "Read the changeset with `mod graphql`. The canvas is the user's view of it. This reads the changeset and " +
@@ -700,28 +676,21 @@ function reading(id) {
     ].join("\n\n");
 }
 
-// A tool result that the agent reads as a failure, with the reason.
-function failure(what, reason) {
-    return { textResultForLlm: `${what}: ${reason}`, resultType: "failure", error: reason };
-}
-
 // Picks a recorded session up again without waiting for a tool call. When that fails, the timeline says
 // why, and the record stays for the next try.
 function resume(changeset, id) {
-    let entry;
+    let address;
     try {
-        entry = start(changeset, id);
-    } catch (e) {
-        entry = { address: Promise.reject(e) };
-    }
-    if (entry.child) {
+        const entry = start(changeset, id);
         attached.set(changeset, entry);
+        address = entry.address;
+    } catch (e) {
+        address = Promise.reject(e);
     }
-    entry.address.catch((e) => {
+    address.catch((e) => {
         log(`could not pick up ${changeset}/${id}: ${e.message}`);
         if (!stopping) {
-            session.log(`Moderne session ${changeset}/${id} was not picked up again: ${wentWrong(e.message) || e.message}`,
-                { level: "warning" }).catch(() => {});
+            warn(`Moderne session ${changeset}/${id} was not picked up again: ${wentWrong(e.message) || e.message}`);
         }
     });
 }
@@ -732,7 +701,7 @@ function resume(changeset, id) {
 function start(changeset, previous) {
     const mod = findMod();
     if (!mod) {
-        throw new Error("Cannot find the Moderne CLI. Install mod, or put it on the PATH.");
+        throw new Error(NO_MOD);
     }
     const inbox = mkdtempSync(join(tmpdir(), "moderne-inbox-"));
     const again = isSessionId(previous) ? ["--session", previous] : [];
@@ -774,8 +743,7 @@ function start(changeset, previous) {
             watchInbox(inbox);
             remember(changeset, id);
             if (again.length && id !== previous) {
-                session.log(`Moderne session ${changeset}/${previous} could not be picked up again. ` +
-                    `Messages now go to ${address}.`, { level: "warning" }).catch(() => {});
+                warn(`Moderne session ${changeset}/${previous} could not be picked up again. Messages now go to ${address}.`);
             }
             resolve(address);
         });
@@ -789,11 +757,9 @@ function start(changeset, previous) {
                 attached.delete(changeset);
             }
             log(`mod agent attach ${changeset} ended with ${signal ?? code}`);
-            // The session stays open in Moderne, which keeps its messages.
             if (opened && !stopping) {
-                session.log(`mod agent attach stopped. Messages to ${opened} wait in Moderne. ` +
-                    `Attaching to changeset ${changeset} again picks the session up.`, { level: "warning" })
-                    .catch(() => {});
+                warn(`mod agent attach stopped. Messages to ${opened} wait in Moderne. ` +
+                    `Attaching to changeset ${changeset} again picks the session up.`);
             }
         });
     });
@@ -816,87 +782,29 @@ function stop(child) {
     });
 }
 
-// The canvas shows one changeset, named by its input. Panels showing the same changeset share its
-// server, so opening it again, from any panel, answers with the same URL.
+// The canvas shows one changeset, named by its input.
 async function openCanvas({ instanceId, input }) {
     const id = changesetIdOf(input?.changeset);
     if (!id) {
-        throw new CanvasError("invalid_changeset",
-            `"${String(input?.changeset ?? "").trim()}" is not a changeset id, such as 20261027120000-AbCdE.`);
+        throw new CanvasError("invalid_changeset", notAChangesetId(input?.changeset));
     }
-    const before = panels.get(instanceId);
-    panels.set(instanceId, id);
-    if (before !== id) {
-        release(before);
-    }
-    if (!views.has(id)) {
-        views.set(id, serve(id));
-    }
-    try {
-        const { url } = await views.get(id);
-        return { url, title: `Changeset ${id}` };
-    } catch (e) {
-        views.delete(id);
-        throw e;
-    }
+    return { url: await changesetViews.show(instanceId, id), title: `Changeset ${id}` };
 }
 
-// Stops a changeset's server once no panel shows it.
-function release(id) {
-    if (!id || [...panels.values()].includes(id)) {
-        return;
+// The page only reads.
+async function respond({ req, url, route, send }, id) {
+    if (req.method !== "GET") {
+        return false;
     }
-    const view = views.get(id);
-    views.delete(id);
-    view?.then(({ server }) => {
-        server.close();
-        server.closeAllConnections();
-    }, () => {});
-}
-
-// Each path starts with a random token, and the Host header must name this server, so that neither
-// another local process nor a web page (by DNS rebinding) can read Moderne as the user through it.
-// No CORS headers are sent.
-async function serve(id) {
-    const token = randomBytes(32).toString("base64url");
-    const server = createServer((req, res) => {
-        respond(req, res, id, token, server.address().port).catch((e) => {
-            log(`canvas request failed: ${e.message}`);
-            res.destroy();
-        });
-    });
-    await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
-    const { port } = server.address();
-    log(`showing changeset ${id} on port ${port}`);
-    return { server, url: `http://127.0.0.1:${port}/${token}/` };
-}
-
-async function respond(req, res, id, token, port) {
-    const send = (status, type, body) => {
-        res.writeHead(status, {
-            "Content-Type": type,
-            "Cache-Control": "no-store",
-            "X-Content-Type-Options": "nosniff",
-            "Referrer-Policy": "no-referrer",
-        });
-        res.end(body);
-    };
-    const url = new URL(req.url, `http://127.0.0.1:${port}`);
-    const [, given, route, ...rest] = url.pathname.split("/");
-    const expected = Buffer.from(token);
-    const actual = Buffer.from(given ?? "");
-    if (req.headers.host !== `127.0.0.1:${port}` || req.method !== "GET" || rest.length > 0 ||
-        actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-        return send(404, "text/plain", "Not found");
-    }
+    const sendJson = (value) => send(200, "application/json", JSON.stringify(value));
     if (route === "") {
         return send(200, "text/html; charset=utf-8", readFileSync(CANVAS_PAGE));
     }
     if (route === "changeset") {
         const answer = await read(`changeset ${id}`, CHANGESET, { id });
         // The address this Copilot session attached as, so the page can tell it from other watchers.
-        const own = recorded().find((e) => e.changeset === id)?.session;
-        return send(200, "application/json", JSON.stringify({ changeset: id, self: own ? `${id}/${own}` : null, ...answer }));
+        const own = recordedSession(id);
+        return sendJson({ changeset: id, self: own ? `${id}/${own}` : null, ...answer });
     }
     if (route === "pulls") {
         // The changeset that holds the commit job: this one or one under it.
@@ -905,8 +813,7 @@ async function respond(req, res, id, token, port) {
         if (!changeset || !/^[\w-]{1,64}$/.test(commit)) {
             return send(400, "text/plain", "Bad request");
         }
-        const answer = await read(`pulls ${changeset} ${commit}`, PULL_REQUESTS, { id: changeset, commit });
-        return send(200, "application/json", JSON.stringify(answer));
+        return sendJson(await read(`pulls ${changeset} ${commit}`, PULL_REQUESTS, { id: changeset, commit }));
     }
     if (route === "board") {
         // This changeset's board or the board of one under it.
@@ -914,23 +821,24 @@ async function respond(req, res, id, token, port) {
         if (!changeset) {
             return send(400, "text/plain", "Bad request");
         }
-        return send(200, "application/json", JSON.stringify(await readBoard(changeset)));
+        return sendJson(await readBoard(changeset));
     }
-    send(404, "text/plain", "Not found");
+    return false;
 }
 
 // Reads a board a page at a time, up to BOARD_PAGES, into one answer shaped like the first page's.
 // The pages are shared with other reads in flight, so the answer is a copy.
 async function readBoard(id) {
+    const messagesOf = (answer) => answer.data?.organization?.changesets?.edges?.[0]?.node?.review?.messageBoard?.messages;
     let whole = null;
     let after = null;
     for (let page = 0; page < BOARD_PAGES; page++) {
         const answer = await read(`board ${id} ${after ?? ""}`, BOARD, after ? { id, after } : { id });
-        const messages = answer.data?.organization?.changesets?.edges?.[0]?.node?.review?.messageBoard?.messages;
+        const messages = messagesOf(answer);
         if (!whole) {
             whole = structuredClone(answer);
         } else if (messages) {
-            whole.data.organization.changesets.edges[0].node.review.messageBoard.messages.edges.push(...messages.edges);
+            messagesOf(whole).edges.push(...messages.edges);
         }
         if (answer.error) {
             whole.error = answer.error;
@@ -952,44 +860,55 @@ function read(key, query, variables) {
 }
 
 // Runs `mod graphql` with the query on stdin. Answers with the data Moderne returned and, when the
-// read fell short, why; a response can hold data and errors both.
+// read fell short, why. A response can hold data and errors both.
 function graphql(query, variables) {
     return new Promise((resolve) => {
         const answer = (data, error) => resolve({ readAt: new Date().toISOString(), data: data ?? null, error: error ?? null });
-        const mod = findMod();
-        if (!mod) {
-            return answer(null, "Cannot find the Moderne CLI. Install mod, or put it on the PATH.");
-        }
         const started = Date.now();
         const args = Object.entries(variables).flatMap(([name, value]) => ["-f", `${name}=${value}`]);
-        const child = spawnMod(mod, ["graphql", ...args, "-"]);
-        let out = "";
-        let err = "";
-        let timedOut = false;
-        child.stdout.on("data", (data) => (out += data));
-        child.stderr.on("data", (data) => (err += data));
-        child.stdin.on("error", () => {});
-        child.stdin.end(query);
-        const timer = setTimeout(() => {
-            timedOut = true;
-            kill(child);
-        }, READ_TIMEOUT_MS);
-        child.on("error", (e) => {
-            clearTimeout(timer);
-            answer(null, e.message);
-        });
-        child.on("close", (code) => {
-            clearTimeout(timer);
+        runMod(["graphql", ...args, "-"], query, READ_TIMEOUT_MS, (run) => {
+            if (run.error !== undefined) {
+                return answer(null, run.error);
+            }
             let response = null;
             try {
-                response = JSON.parse(out);
+                response = JSON.parse(run.out);
             } catch {
                 // no response printed
             }
             const errors = (response?.errors ?? []).map((e) => e.message).join("\n");
-            log(`read ${variables.id} with mod graphql in ${Date.now() - started} ms, exit ${code}`);
-            answer(response?.data, timedOut ? `Moderne did not answer within ${READ_TIMEOUT_MS / 1000} seconds.` :
-                errors || (code === 0 ? null : wentWrong(err) || `mod graphql exited with ${code}.`));
+            log(`read ${variables.id} with mod graphql in ${Date.now() - started} ms, exit ${run.code}`);
+            answer(response?.data, run.timedOut ? `Moderne did not answer within ${READ_TIMEOUT_MS / 1000} seconds.` :
+                errors || (run.code === 0 ? null : wentWrong(run.err) || `mod graphql exited with ${run.code}.`));
         });
+    });
+}
+
+// Runs mod with input on stdin, and kills it once timeoutMs pass. Calls done with { error } when mod cannot
+// run, and with { code, out, err, timedOut } when it closes. Both can come, and the first is the answer.
+function runMod(args, input, timeoutMs, done) {
+    const mod = findMod();
+    if (!mod) {
+        return done({ error: NO_MOD });
+    }
+    const child = spawnMod(mod, args);
+    let out = "";
+    let err = "";
+    let timedOut = false;
+    child.stdout.on("data", (data) => (out += data));
+    child.stderr.on("data", (data) => (err += data));
+    child.stdin.on("error", () => {});
+    child.stdin.end(input);
+    const timer = setTimeout(() => {
+        timedOut = true;
+        kill(child);
+    }, timeoutMs);
+    child.on("error", (e) => {
+        clearTimeout(timer);
+        done({ error: e.message });
+    });
+    child.on("close", (code) => {
+        clearTimeout(timer);
+        done({ code, out, err, timedOut });
     });
 }

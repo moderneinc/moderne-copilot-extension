@@ -2,11 +2,10 @@
 // a new cmux tab when the extension runs inside cmux. Else it is a new Ghostty window, or a Terminal window on
 // macOS. On Windows it is a new Windows Terminal window, or a console window. On Linux it is the first terminal
 // found. MODERNE_TERMINAL names another program, which gets the script's path as its one argument.
-import { spawn } from "node:child_process";
 import { closeSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { commandLine } from "./host.mjs";
+import { spawnProgram } from "./host.mjs";
 
 // The terminals tried on Linux, in order, and how each takes the command to run.
 const LINUX_TERMINALS = [
@@ -29,7 +28,7 @@ const SETTLE_MS = 3_000;
  * unless a test gives others.
  */
 export function terminalFor({ script, folder, title }, {
-    platform = process.platform, env = process.env, exists = isFile, home = homedir(),
+    platform = process.platform, env = process.env, exists = isFileOrFolder, home = homedir(),
 } = {}) {
     const windows = platform === "win32";
     const onPath = (name) => (env.PATH ?? env.Path ?? "").split(windows ? ";" : ":").filter(Boolean)
@@ -77,43 +76,39 @@ export function terminalFor({ script, folder, title }, {
 }
 
 /**
- * Opens the terminal, and answers where once it has. A launcher that exits with an error within a few seconds
- * throws with what it printed, which goes to `log` meanwhile.
+ * Opens the terminal that terminalFor answered, and answers where once it has. A launcher that exits with an error
+ * within a few seconds throws with what it printed, which goes to `logFile` meanwhile.
  */
-export async function openTerminal(how, logFile) {
+export async function openTerminal(terminal, logFile) {
     const out = openSync(logFile, "a");
     let child;
     try {
-        const options = { detached: true, stdio: ["ignore", out, out], windowsHide: false };
-        child = process.platform === "win32" && /\.(cmd|bat)$/i.test(how.command)
-            ? spawn(commandLine([how.command, ...how.args]), { ...options, shell: true })
-            : spawn(how.command, how.args, { ...options, windowsVerbatimArguments: !!how.verbatim });
+        child = spawnProgram(terminal.command, terminal.args, { detached: true, stdio: ["ignore", out, out], windowsHide: false,
+            windowsVerbatimArguments: !!terminal.verbatim });
     } finally {
         closeSync(out);
     }
     const ended = await new Promise((resolve) => {
         const timer = setTimeout(() => resolve(null), SETTLE_MS);
-        child.on("error", (e) => {
+        const end = (outcome) => {
             clearTimeout(timer);
-            resolve({ error: e.message });
-        });
-        child.on("exit", (code) => {
-            clearTimeout(timer);
-            resolve({ code });
-        });
+            resolve(outcome);
+        };
+        child.on("error", (e) => end({ error: e.message }));
+        child.on("exit", (code) => end({ code }));
     });
     child.unref();
-    if (ended?.error || (ended && ended.code !== 0)) {
+    if (ended && ended.code !== 0) {
         let said = "";
         try {
             said = readFileSync(logFile, "utf8").trim().split(/\r?\n/).slice(-4).join(" ");
         } catch {
             // nothing printed
         }
-        throw new Error(`${how.command} ${ended.error ? `did not start: ${ended.error}` : `exited with ${ended.code}`}.` +
+        throw new Error(`${terminal.command} ${ended.error ? `did not start: ${ended.error}` : `exited with ${ended.code}`}.` +
             (said ? ` It said: ${said}` : ""));
     }
-    return how.where;
+    return terminal.where;
 }
 
 // A word for sh, in single quotes.
@@ -121,9 +116,10 @@ export function quoteSh(word) {
     return `'${String(word).replaceAll("'", "'\\''")}'`;
 }
 
-function isFile(path) {
+function isFileOrFolder(path) {
     try {
-        return statSync(path).isFile() || statSync(path).isDirectory();
+        const stats = statSync(path);
+        return stats.isFile() || stats.isDirectory();
     } catch {
         return false;
     }

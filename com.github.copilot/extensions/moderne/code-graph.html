@@ -18,7 +18,7 @@
 <style>
   :root {
     color-scheme: light dark;
-    /* Fallbacks for a plain browser; the Copilot app injects its own surface and text tokens. */
+    /* Fallbacks for a plain browser. The Copilot app injects its own surface and text tokens. */
     --cg-bg: #ffffff;
     --cg-fg: #232342;
     --cg-muted: #62627a;
@@ -103,11 +103,11 @@
   const $ = (id) => document.getElementById(id);
   let moderne = null;
   let drawnEnded = false;
-  let made = false;
+  let nextSetUp = false;
   const post = (route) => fetch(route, { method: "POST" }).catch(() => {});
   // The graph keeps the space above the panel, so the panel never covers the sphere.
   const fit = () => ($("graph").style.bottom = $("next").hidden ? "" : `${$("next").offsetHeight}px`);
-  function make() {
+  function setUpNext() {
     for (const { id, label } of moderne.sessions ?? []) {
       const button = document.createElement("button");
       button.type = "button";
@@ -124,7 +124,7 @@
       }
     });
     new ResizeObserver(fit).observe($("next"));
-    made = true;
+    nextSetUp = true;
   }
   // The clipboard, or, where WebKit keeps it from the page, a selected field and the copy command.
   async function copyText(text) {
@@ -149,8 +149,8 @@
   }
   function showNext() {
     const show = !!moderne && (drawnEnded || !!moderne.buildEnded);
-    if (show && !made) {
-      make();
+    if (show && !nextSetUp) {
+      setUpNext();
     }
     $("copy").hidden = !moderne?.admin?.password;
     if ($("next").hidden === show) {

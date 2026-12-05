@@ -1,8 +1,8 @@
 <!doctype html>
 <!--
-  The moderne-changeset canvas. extension.mjs serves it next to two JSON routes: changeset, the
-  changeset with the changesets under it, and pulls, the pull request state of one commit job.
-  The body is a grid: the changesets down the side, newest first, and a column for each agent
+  The moderne-changeset canvas. extension.mjs serves it next to three JSON routes: changeset, the
+  changeset with the changesets under it, pulls, the pull request state of one commit job, and
+  board, one changeset's message board. The body is a grid: the changesets down the side, newest first, and a column for each agent
   across, with a mark on every changeset the agent has a session on. The Copilot sessions watching
   the changeset are named above it, outside the grid. Status, avatar and lane colours are Moderne
   design system tokens; the surface and text keep the Copilot app's theme tokens.
@@ -15,7 +15,7 @@
 <style>
   :root {
     color-scheme: light dark;
-    /* Fallbacks for a plain browser; the Copilot app injects its own surface and text tokens. */
+    /* Fallbacks for a plain browser. The Copilot app injects its own surface and text tokens. */
     --mc-bg: #ffffff;
     --mc-fg: #232342;
     --mc-muted: #62627a;
@@ -28,9 +28,7 @@
     --highlight: rgba(62, 123, 246, 0.1);
     --brand: #1055e2;
     --lane-project: #7a2694;
-    --lane-changeset: #9d5be8;
     --lane-commit-job: #1055e2;
-    --lane-visualization: #27aa88;
     --active-fg: #5530a8; --active-solid: #7048c8;
     --success-fg: #1d5937; --success-solid: #237341;
     --error-fg: #c9291c; --error-solid: #d43c2a;
@@ -51,7 +49,7 @@
       --mc-border: rgba(240, 240, 246, 0.12); --mc-link: #73aaff;
       --border-subtle: rgba(240, 240, 246, 0.08); --border-strong: rgba(240, 240, 246, 0.38);
       --highlight: rgba(127, 169, 249, 0.16); --brand: #7fa9f9;
-      --lane-project: #c282d5; --lane-commit-job: #7fa9f9; --lane-visualization: #25d0c0;
+      --lane-project: #c282d5; --lane-commit-job: #7fa9f9;
       --active-fg: #9b73f0; --active-solid: #825ae1; --success-fg: #30f284; --success-solid: #37c36e;
       --error-fg: #fa826f; --error-solid: #eb4b2d; --warning-fg: #e8ba4c; --warning-solid: #f0a028;
       --neutral-fg: #aca598; --neutral-solid: #9b9487; --canceled-fg: #a59b8a; --canceled-solid: #948876;
@@ -68,7 +66,7 @@
     --mc-border: rgba(240, 240, 246, 0.12); --mc-link: #73aaff;
     --border-subtle: rgba(240, 240, 246, 0.08); --border-strong: rgba(240, 240, 246, 0.38);
     --highlight: rgba(127, 169, 249, 0.16); --brand: #7fa9f9;
-    --lane-project: #c282d5; --lane-commit-job: #7fa9f9; --lane-visualization: #25d0c0;
+    --lane-project: #c282d5; --lane-commit-job: #7fa9f9;
     --active-fg: #9b73f0; --active-solid: #825ae1; --success-fg: #30f284; --success-solid: #37c36e;
     --error-fg: #fa826f; --error-solid: #eb4b2d; --warning-fg: #e8ba4c; --warning-solid: #f0a028;
     --neutral-fg: #aca598; --neutral-solid: #9b9487; --canceled-fg: #a59b8a; --canceled-solid: #948876;
@@ -168,10 +166,9 @@
   .head .label { display: flex; align-items: flex-end; padding: 0 0 8px; }
   .agent-head {
     display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%;
-    padding: 8px 2px 8px; text-align: center;
+    padding: 8px 2px; text-align: center;
   }
   .agent-head .who { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; font-weight: 500; }
-  .agent-head .sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; font-size: 10px; line-height: 12px; white-space: nowrap; }
   .sel { background: var(--highlight); }
   .head .sel { border-top-left-radius: 8px; border-top-right-radius: 8px; }
   .r:last-child .sel { border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }
@@ -182,7 +179,6 @@
   .left .sub-line { margin-left: 22px; }
   .ordinal { font-family: "Geist Mono", var(--font-mono, ui-monospace, monospace); font-size: 12px; color: var(--muted); font-weight: 400; }
   .job .left { padding: 4px 12px 5px 22px; }
-  .job .left .title > .kind { margin-top: 5px; }
   .kind { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
   .kind.project { width: 14px; height: 14px; border: 2px solid var(--c); background: transparent; }
   .kind.folded { width: 14px; height: 14px; border-radius: 3px; border: 1.2px solid var(--border-strong); background: none; position: relative; }
@@ -223,7 +219,7 @@
   .crew { display: inline-flex; margin-left: 4px; vertical-align: -5px; }
   .crew .avatar + .avatar { margin-left: -4px; }
   .thread { padding: 14px 0 16px; border-top: 1px solid var(--border); }
-  .thread.sub { margin-top: 6px; padding: 8px 0 2px; border-top: 0; }
+  .thread.sub { margin-top: 6px; padding: 8px 0 2px; border-top: 0; font-size: 14px; line-height: 24px; }
   .thread-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
   .thread-name { font-weight: 600; overflow-wrap: anywhere; }
   .msg { display: grid; grid-template-columns: 20px 1fr; gap: 0 10px; }
@@ -232,7 +228,6 @@
   .msg-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 2px; }
   .msg-text.all { display: block; }
   .thread .more { display: block; margin: 8px 0 8px 30px; }
-  .thread.sub { font-size: 14px; line-height: 24px; }
   .avatar.plain { --av-bg: transparent; --av-fg: var(--muted); --av-border: var(--border); }
   .subs { margin: 10px 0 0 30px; }
   .subs > div + div { margin-top: 4px; }
@@ -322,8 +317,8 @@ function duration(iso) {
   return [hours && `${hours.toLocaleString()} h`, minutes && `${minutes} min`].filter(Boolean).join(" ");
 }
 
-function elapsed(from, to) {
-  const minutes = Math.round((Date.parse(to || new Date().toISOString()) - Date.parse(from)) / 60000);
+function elapsed(from) {
+  const minutes = Math.round((Date.now() - Date.parse(from)) / 60000);
   if (!(minutes >= 0)) return null;
   return minutes < 60 ? `${minutes} min` : minutes < 2880 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes / 1440)} days`;
 }
@@ -338,11 +333,9 @@ function joined(...parts) {
 
 const RUN_STATE = { Queued: "QUEUED", Syncing: "SYNCING", Running: "RUNNING", Finished: "FINISHED", Canceled: "CANCELED", Error: "ERROR" };
 const STATE_WORD = {
-  QUEUED: "Queued", SYNCING: "Syncing", RUNNING: "Running", FINISHED: "Finished", CANCELED: "Canceled",
-  ERROR: "Error", PARTIALLY_FAILED: "Completed", NO_CHANGES: "No changes",
+  QUEUED: "Queued", SYNCING: "Syncing", RUNNING: "Running", FINISHED: "Finished", CANCELED: "Canceled", ERROR: "Error",
 };
 const JOB_WORD = { FINISHED: "Completed", PARTIALLY_FAILED: "Completed", NO_CHANGES: "No changes", ERROR: "Failed" };
-const TYPE_WORD = { "recipe-run": "Recipe run", search: "Search", revision: "Revision" };
 
 // A revision landed and has nothing in progress, so it has no state.
 function changesetState(node) {
@@ -351,9 +344,9 @@ function changesetState(node) {
   return undefined;
 }
 
-function typeOf(node) {
-  if (node.__typename.startsWith("OrganizationRecipeRun")) return "recipe-run";
-  return node.__typename === "OrganizationSearch" ? "search" : "revision";
+function typeWord(node) {
+  if (node.__typename.startsWith("OrganizationRecipeRun")) return "Recipe run";
+  return node.__typename === "OrganizationSearch" ? "Search" : "Revision";
 }
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -370,27 +363,19 @@ function glyph(state, word) {
   if (state === "QUEUED") return h("span", { class: "glyph queued", role: "img", "aria-label": word, title: word });
   const known = GLYPH[state];
   if (!known) return h("span", { class: "glyph none", "aria-hidden": "true" });
-  const svg = document.createElementNS(SVG, "svg");
-  svg.setAttribute("viewBox", "0 0 16 16");
-  svg.setAttribute("class", "glyph");
-  svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", word);
-  const title = document.createElementNS(SVG, "title");
+  const svg = (tag, attrs) => {
+    const el = document.createElementNS(SVG, tag);
+    for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
+    return el;
+  };
+  const title = svg("title", {});
   title.textContent = word;
-  const circle = document.createElementNS(SVG, "circle");
-  circle.setAttribute("cx", "8");
-  circle.setAttribute("cy", "8");
-  circle.setAttribute("r", "8");
+  const circle = svg("circle", { cx: "8", cy: "8", r: "8" });
   circle.style.fill = `var(${known[0]})`;
-  const mark = document.createElementNS(SVG, "path");
-  mark.setAttribute("d", known[1]);
-  mark.setAttribute("fill", "none");
-  mark.setAttribute("stroke", "#ffffff");
-  mark.setAttribute("stroke-width", "1.8");
-  mark.setAttribute("stroke-linecap", "round");
-  mark.setAttribute("stroke-linejoin", "round");
-  svg.append(title, circle, mark);
-  return svg;
+  const mark = svg("path", { d: known[1], fill: "none", stroke: "#ffffff", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round" });
+  const el = svg("svg", { viewBox: "0 0 16 16", class: "glyph", role: "img", "aria-label": word });
+  el.append(title, circle, mark);
+  return el;
 }
 
 // --- agents -------------------------------------------------------------------------------------
@@ -398,6 +383,8 @@ function glyph(state, word) {
 // A session `<agent> attach` opened is someone watching from Copilot, not one of the team.
 const watches = (session) => /\battach$/.test(session?.tool || "");
 const chats = (session) => /\bchat$/.test(session?.tool || "");
+const isLive = (session) => session.status === "RUNNING" || session.status === "AWAY";
+const newest = (sessions) => sessions.slice().sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
 const toolWord = (tool) => (tool || "agent").trim().split(/\s+/)[0];
 
 function person(user) {
@@ -454,7 +441,6 @@ function teamOf(root, children) {
 
 // An agent is as its running session says, else its away one, else its newest.
 function describe(agent) {
-  const newest = (list) => list.slice().sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
   const now = newest(agent.sessions.filter((s) => s.status === "RUNNING"))
     || newest(agent.sessions.filter((s) => s.status === "AWAY")) || newest(agent.sessions);
   return {
@@ -524,15 +510,17 @@ function commitStatus(commit, state) {
 // The rows under a changeset: its commit jobs. Its data tables and visualizations are counted on
 // its own line instead.
 function jobRows(node) {
-  const commitJobs = (node.commits?.edges || []).map(({ node: commit }) => {
+  return (node.commits?.edges || []).map(({ node: commit }) => {
     const state = commitState(commit);
     return {
-      type: "job", lane: "commit-job", kind: "Commit job", key: commit.id, state, status: commitStatus(commit, state),
-      name: commit.message || "Commit job", at: commit.startedAt || commit.finishedAt, commit, changesetId: node.id,
+      type: "job", key: commit.id, state, status: commitStatus(commit, state), name: commit.message || "Commit job",
+      commit, changesetId: node.id,
     };
   });
-  return commitJobs;
 }
+
+const resultsOf = (commit) => (commit.results?.edges || []).map((e) => e.node);
+const isPullRequest = (result) => result.__typename.includes("PullRequest");
 
 // A changeset's data tables and visualizations, as a count on its line that names them on hover.
 function tablesOf(node) {
@@ -553,15 +541,16 @@ function tablesOf(node) {
     words, going ? `, ${going} running` : failed ? `, ${failed} failed` : "");
 }
 
+const foldable = (children) => children.length > NEWEST_SHOWN + 2;
+
 // The changeset, its jobs, then the changesets under it, newest first, each with its jobs. Past the
-// newest few, the older ones fold into one row; so do those the read did not reach.
-function rowsOf(edge, children, count) {
-  const root = edge.node;
-  const rows = [{ type: "root", key: root.id, node: root, org: edge.organization }, ...jobRows(root)];
-  const folds = !unfolded && children.length > NEWEST_SHOWN + 2;
+// newest few, the older ones fold into one row. So do those the read did not reach.
+function rowsOf(root, children, count) {
+  const rows = [{ type: "root", key: root.id, node: root }, ...jobRows(root)];
+  const folds = !unfolded && foldable(children);
   const shown = folds ? children.slice(0, NEWEST_SHOWN) : children;
-  for (const { node, organization } of shown) {
-    rows.push({ type: "changeset", key: node.id, node, org: organization }, ...jobRows(node));
+  for (const { node } of shown) {
+    rows.push({ type: "changeset", key: node.id, node }, ...jobRows(node));
   }
   const older = folds ? children.slice(NEWEST_SHOWN).map((e) => e.node) : [];
   const unread = Math.max(0, (count || 0) - children.length);
@@ -569,7 +558,7 @@ function rowsOf(edge, children, count) {
   return rows;
 }
 
-// Runs of the same recipe can't be told apart by name, so they are numbered, oldest first; only when
+// Runs of the same recipe can't be told apart by name, so they are numbered, oldest first. Only when
 // the read reached every changeset under this one, or the numbers would be wrong.
 function ordinalsOf(children, complete) {
   const ordinals = new Map();
@@ -593,7 +582,7 @@ const AGENT_GLYPH = { SUCCEEDED: "FINISHED", CANCELED: "CANCELED", FAILED: "ERRO
 function markOf(agent, sessions, row) {
   if (!sessions.length) return null;
   const count = sessions.length > 1 ? h("span", { class: "count" }, `×${sessions.length}`) : null;
-  const where = row.type === "root" ? "this changeset" : row.type === "folded" ? "older changesets" : "this changeset";
+  const where = row.type === "folded" ? "older changesets" : "this changeset";
   const running = sessions.some((s) => s.status === "RUNNING");
   const away = !running && sessions.some((s) => s.status === "AWAY");
   if (running || away) {
@@ -601,9 +590,9 @@ function markOf(agent, sessions, row) {
     return h("span", { class: "mark", title: word, role: "img", "aria-label": word },
       h("span", { class: `on${running && agent.goal && row.type === "root" ? " goal" : ""}${away ? " away" : ""}` }), count);
   }
-  const newest = sessions.slice().sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
-  const [word] = AGENT_STATUS[newest.status] || [newest.status];
-  return h("span", { class: "mark" }, glyph(AGENT_GLYPH[newest.status] || "NO_CHANGES", `${agent.label}: ${String(word).toLowerCase()} on ${where}`), count);
+  const { status } = newest(sessions);
+  const [word] = AGENT_STATUS[status] || [status];
+  return h("span", { class: "mark" }, glyph(AGENT_GLYPH[status] || "NO_CHANGES", `${agent.label}: ${String(word).toLowerCase()} on ${where}`), count);
 }
 
 // --- the grid -----------------------------------------------------------------------------------
@@ -615,7 +604,7 @@ function pick(key) {
 
 function nameOf(row, ordinals) {
   const n = ordinals.get(row.key);
-  // Names are Markdown, as moderne-ui renders them; only `code` is kept.
+  // Names are Markdown, as moderne-ui renders them. Only `code` is kept.
   const name = row.node.__typename === "OrganizationSearch" ? row.node.name
     : String(row.node.name).split("`").map((part, i) => (i % 2 ? h("code", null, part) : part));
   return [name, n ? [" ", h("span", { class: "ordinal" }, `#${n}`)] : null];
@@ -643,28 +632,28 @@ function leftOf(row, ctx) {
     const node = row.node;
     const state = changesetState(node);
     return h("div", null,
-      h("div", { class: "title", title: TYPE_WORD[typeOf(node)] },
+      h("div", { class: "title", title: typeWord(node) },
         glyph(state, state && STATE_WORD[state]), h("span", { class: "name grow" }, nameOf(row, ctx.ordinals))),
       h("div", { class: "sub-line small muted" }, joined(time(node.createdAt), saved(node), tablesOf(node),
         messagesLink(node, { name: node.name, ordinal: ctx.ordinals.get(node.id) }))),
       node.error ? h("div", { class: "sub-line small bad" }, node.error) : null);
   }
   if (row.type === "job") {
-    const results = (row.commit?.results?.edges || []).map((e) => e.node);
-    const made = Math.max(results.length, row.commit?.tally?.succeededCount || 0);
-    const what = results.some((r) => r.__typename.includes("PullRequest")) ? ["pull request", "pull requests"] : ["branch", "branches"];
+    const results = resultsOf(row.commit);
+    const made = Math.max(results.length, row.commit.tally?.succeededCount || 0);
+    const what = results.some(isPullRequest) ? ["pull request", "pull requests"] : ["branch", "branches"];
     const key = `pulls ${row.key}`;
     const extra = joined(
       row.state !== "FINISHED" && row.status ? row.status.toLowerCase() : null,
       results.length ? h("button", { type: "button", class: "link", "aria-expanded": openKeys.has(key) ? "true" : "false", onclick: () => toggle(key) },
         openKeys.has(key) ? `Hide ${what[1]}` : plural(made, ...what)) : null);
     return h("div", null,
-      h("div", { class: "title small", title: row.tip || row.kind },
-        h("span", { class: "kind", style: `--c: var(--lane-${row.lane})` }),
+      h("div", { class: "title small", title: "Commit job" },
+        h("span", { class: "kind", style: "--c: var(--lane-commit-job)" }),
         h("span", { class: "grow" }, h("span", { class: "secondary", style: "font-weight: 500" }, row.name),
           extra.length ? ["  ", h("span", { class: "muted" }, extra)] : null)),
-      row.commit && openKeys.has(key) ? pullRequestsOf(row) : null,
-      row.commit?.errorMessage ? h("div", { class: "small bad" }, row.commit.errorMessage) : null);
+      openKeys.has(key) ? pullRequestsOf(row) : null,
+      row.commit.errorMessage ? h("div", { class: "small bad" }, row.commit.errorMessage) : null);
   }
   const older = row.nodes.length + row.unread;
   return h("div", null,
@@ -690,8 +679,7 @@ function columnHead(agent) {
 function columnsOf(agents) {
   const room = Math.max(1, Math.floor((($("main").clientWidth || 600) - NAMES_WIDTH) / COLUMN_WIDTH));
   if (agents.length <= room) return { columns: agents, more: [] };
-  const live = (a) => a.status === "RUNNING" || a.status === "AWAY";
-  const keep = new Set([...agents.filter((a) => a.goal), ...agents.filter((a) => !a.goal && live(a)), ...agents.filter((a) => !a.goal && !live(a))]
+  const keep = new Set([...agents.filter((a) => a.goal), ...agents.filter((a) => !a.goal && isLive(a)), ...agents.filter((a) => !a.goal && !isLive(a))]
     .slice(0, Math.max(1, room - 1)).map((a) => a.key));
   return { columns: agents.filter((a) => keep.has(a.key)), more: agents.filter((a) => !keep.has(a.key)) };
 }
@@ -724,14 +712,14 @@ function gridOf(rows, ctx) {
     style: `grid-template-columns: minmax(0, 1fr)${across ? ` repeat(${across}, ${COLUMN_WIDTH}px)` : ""}` }, head, body);
   return [
     grid,
-    unfolded && ctx.children.length > NEWEST_SHOWN + 2
+    unfolded && foldable(ctx.children)
       ? h("p", { class: "small" }, h("button", { type: "button", class: "link", onclick: () => { unfolded = false; render(); } }, "Fold the older changesets")) : null,
   ];
 }
 
 // What each agent still at work is doing now. A finished one's column says how it ended.
 function agentList(ctx) {
-  const live = ctx.agents.filter((a) => a.status === "RUNNING" || a.status === "AWAY");
+  const live = ctx.agents.filter(isLive);
   if (!live.length) return null;
   return h("ul", { class: "agents", "aria-label": "Agents at work" }, live.map((a) => {
     const [word, tone] = stateOf(a);
@@ -749,7 +737,7 @@ function agentList(ctx) {
 
 // The Copilot sessions attached to the changeset: this one, and anyone else's who can steer it too.
 function watchingOf(ctx) {
-  const live = ctx.watchers.filter((w) => w.status === "RUNNING" || w.status === "AWAY")
+  const live = ctx.watchers.filter(isLive)
     .sort((a, b) => (b.id === ctx.self) - (a.id === ctx.self));
   if (!live.length) return null;
   return h("p", { class: "watching small muted" }, h("span", null, "Watching"),
@@ -764,10 +752,11 @@ function watchingOf(ctx) {
 
 // --- message boards, read when opened -----------------------------------------------------------
 
-// "N messages" on a row whose changeset's board has any. It opens the board in place of the grid.
-function messagesLink(node, title) {
+// "N messages" on a row whose changeset's board has any. It opens the board in place of the grid,
+// headed with the { name, ordinal } given.
+function messagesLink(node, heading) {
   const n = node.review?.messageBoard?.messages?.count || 0;
-  return n ? h("button", { type: "button", class: "link", onclick: () => openBoard({ id: node.id, ...title }) }, plural(n, "message")) : null;
+  return n ? h("button", { type: "button", class: "link", onclick: () => openBoard({ id: node.id, ...heading }) }, plural(n, "message")) : null;
 }
 
 function openBoard(board) {
@@ -794,23 +783,16 @@ document.addEventListener("keydown", (e) => {
 
 async function readBoard(id) {
   const had = boards.get(id);
-  boards.set(id, { ...had, reading: true });
-  let answer;
-  try {
-    const res = await fetch(`board?changeset=${encodeURIComponent(id)}`, { cache: "no-store" });
-    answer = res.ok ? await res.json() : { error: `The canvas server answered ${res.status}.` };
-  } catch (e) {
-    answer = { error: `The canvas server did not answer: ${e.message}` };
-  }
+  const answer = await fetchJson(`board?changeset=${encodeURIComponent(id)}`);
   const review = answer.data?.organization?.changesets?.edges?.[0]?.node?.review;
   boards.set(id, review?.messageBoard ? { review, error: answer.error }
-    : { ...had, reading: false, error: answer.error || "Moderne has no board for this changeset that you can see." });
+    : { ...had, error: answer.error || "Moderne has no board for this changeset that you can see." });
   if (viewing?.id === id) render();
 }
 
 const when = (iso) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
-// Who posted a message, in the colour of their column; a writer the grid doesn't know is drawn plain.
+// Who posted a message, in the colour of their column. A writer the grid doesn't know is drawn plain.
 function writerOf(message, ctx) {
   const a = message.agent;
   if (!a) return { label: "Unattributed", initials: "–" };
@@ -865,7 +847,7 @@ function messageItem(m, ctx) {
       long ? h("button", { type: "button", class: "link small", onclick: () => toggle(key) }, all ? "Show less" : "Show all") : null));
 }
 
-// A thread shows its latest message; its earlier ones and the threads under it open in place.
+// A thread shows its latest message. Its earlier ones and the threads under it open in place.
 function threadSection(t, ctx, sub) {
   const key = `thread ${viewing.id} ${t.topic}`;
   const open = openKeys.has(key);
@@ -936,13 +918,7 @@ function pullStatus(pr) {
 async function readPulls(changesetId, commitId) {
   pulls.set(commitId, { reading: true });
   render();
-  let answer;
-  try {
-    const res = await fetch(`pulls?changeset=${encodeURIComponent(changesetId)}&commit=${encodeURIComponent(commitId)}`, { cache: "no-store" });
-    answer = res.ok ? await res.json() : { error: `The canvas server answered ${res.status}.` };
-  } catch (e) {
-    answer = { error: `The canvas server did not answer: ${e.message}` };
-  }
+  const answer = await fetchJson(`pulls?changeset=${encodeURIComponent(changesetId)}&commit=${encodeURIComponent(commitId)}`);
   const edges = answer.data?.organization?.changesets?.edges?.[0]?.node?.commits?.edges?.[0]?.node?.repositories?.edges;
   pulls.set(commitId, { error: answer.error, readAt: answer.readAt, repositories: (edges || []).map((e) => e.node) });
   render();
@@ -951,16 +927,16 @@ async function readPulls(changesetId, commitId) {
 // A commit job's branches and pull requests, and their state once asked for.
 function pullRequestsOf(row) {
   const { commit } = row;
-  const results = (commit.results?.edges || []).map((e) => e.node);
+  const results = resultsOf(commit);
   const read = pulls.get(commit.id);
   const states = new Map((read?.repositories || []).map((r) => [r.repository.path, r.pullRequestStatus]));
   const more = (commit.tally?.succeededCount || 0) - results.length;
   return h("div", { class: "pulls small" },
     h("ul", null, results.map((r) =>
-      h("li", null, link(r.resultLink, r.__typename.includes("PullRequest") ? pullLabel(r.repository.path, r.resultLink) : `${r.repository.path} branch`),
+      h("li", null, link(r.resultLink, isPullRequest(r) ? pullLabel(r.repository.path, r.resultLink) : `${r.repository.path} branch`),
         states.get(r.repository.path) ? [" ", pullStatus(states.get(r.repository.path))] : null))),
     more > 0 ? h("div", { class: "muted" }, `and ${more} more`) : null,
-    results.some((r) => r.__typename.includes("PullRequest")) ? h("div", { class: "line" },
+    results.some(isPullRequest) ? h("div", { class: "line" },
       h("button", { type: "button", class: "boxed", disabled: read?.reading, onclick: () => readPulls(row.changesetId, commit.id) },
         read?.reading ? "Reading pull requests…" : read?.repositories ? "Read pull request state again" : "Show pull request state"),
       read?.error ? h("span", { class: "bad" }, read.error) : null,
@@ -977,7 +953,7 @@ function anyRunning() {
 }
 
 // The goal's prompt, behind the Prompt button in the head.
-function promptOf(ctx) {
+function showPrompt(ctx) {
   const prompt = ctx.agents.find((a) => a.goal)?.sessions.find((s) => s.onRoot && s.prompt)?.prompt || "";
   const open = !!prompt && openKeys.has("prompt");
   const button = $("prompt-toggle");
@@ -1012,17 +988,17 @@ function render(error) {
   const { agents, watchers } = teamOf(node, children);
   if (picked && !agents.some((a) => a.key === picked)) picked = null;
   const ctx = {
-    root: node, children, count, read: children.length, agents, watchers, self: last.self,
+    children, count, read: children.length, agents, watchers, self: last.self,
     ordinals: ordinalsOf(children, count <= children.length),
   };
   $("title").textContent = node.name;
   $("title").title = node.id;
   document.title = `${node.name} · Moderne`;
-  promptOf(ctx);
+  showPrompt(ctx);
   document.body.classList.toggle("on-board", !!viewing);
   main.replaceChildren(...(viewing ? boardPage(ctx) : [
     watchingOf(ctx),
-    gridOf(rowsOf(edge, children, count), ctx),
+    gridOf(rowsOf(node, children, count), ctx),
     agentList(ctx),
   ]).flat(Infinity).filter(Boolean));
   // Read on its own beat, so the time is for screen readers and the error that says what is stale.
@@ -1032,18 +1008,22 @@ function render(error) {
 
 // --- reading --------------------------------------------------------------------------------------
 
+// One of the canvas server's routes, or { error } when the server did not give it.
+async function fetchJson(path) {
+  try {
+    const res = await fetch(path, { cache: "no-store" });
+    return res.ok ? await res.json() : { error: `The canvas server answered ${res.status}.` };
+  } catch (e) {
+    return { error: `The canvas server did not answer: ${e.message}` };
+  }
+}
+
 async function read() {
   if (reading) return;
   reading = true;
   clearTimeout(timer);
   if (!last) $("status").textContent = "Reading the changeset from Moderne…";
-  let answer;
-  try {
-    const res = await fetch("changeset", { cache: "no-store" });
-    answer = res.ok ? await res.json() : { error: `The canvas server answered ${res.status}.` };
-  } catch (e) {
-    answer = { error: `The canvas server did not answer: ${e.message}` };
-  }
+  const answer = await fetchJson("changeset");
   reading = false;
   if (answer.data?.organization) last = answer;
   if (viewing) readBoard(viewing.id);
@@ -1052,7 +1032,7 @@ async function read() {
   schedule();
 }
 
-// A read is skipped while the page is hidden; the next one comes on the usual beat.
+// A read is skipped while the page is hidden. The next one comes on the usual beat.
 function schedule() {
   clearTimeout(timer);
   timer = setTimeout(() => (document.hidden ? schedule() : read()), anyRunning() ? RUNNING_MS : IDLE_MS);

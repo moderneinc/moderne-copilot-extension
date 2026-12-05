@@ -6,7 +6,8 @@
     {
       "name": "moderne",
       "source": "./",
-      "version": "0.3.0",
+      "version": "0.4.0",
+      "license": "LicenseRef-Moderne",
       "description": "Set up Moderne for your GitHub organizations. Watch Moderne build their code. Start long-running mod copilot chat sessions. Follow the changesets they work on."
     }
   ]

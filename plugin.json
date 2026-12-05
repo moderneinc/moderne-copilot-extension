@@ -1,8 +1,11 @@
 {
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "moderne",
   "description": "Set up Moderne for your GitHub organizations. Watch Moderne build their code. Start long-running mod copilot chat sessions. Follow the changesets they work on.",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "author": { "name": "Moderne" },
-  "extensions": "extensions",
-  "skills": "skills"
+  "homepage": "https://github.com/moderneinc/moderne-copilot-extension",
+  "repository": "https://github.com/moderneinc/moderne-copilot-extension",
+  "license": "LicenseRef-Moderne",
+  "keywords": ["moderne", "openrewrite", "refactoring", "canvas"]
 }

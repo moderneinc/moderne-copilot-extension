@@ -9,14 +9,13 @@
 // The extension names the session's changeset before it starts, in MOD_PARENT_CHANGESET, where mod copilot chat
 // files what its agent makes. So the moderne-changeset canvas can show the session's passes as they come.
 import { randomInt } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
-import { cliHome, findMod, log } from "./host.mjs";
+import { isAbsolute, join, resolve, sep } from "node:path";
+import { cliHome, failure, findMod, isFolder, log } from "./host.mjs";
 import { openTerminal, quoteSh, terminalFor } from "./terminal.mjs";
 
 const CHANGESET_CANVAS_ID = "moderne-changeset";
-const UNITS = { s: "s", m: "m", h: "h", d: "d" };
 const BASE_62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 // What a session's own terminal must not carry over from a mod chat this Copilot runs under.
 const CHAT_ENV = ["MOD_AGENT_SESSION", "MOD_AGENT_INBOX", "MOD_AGENT_TOOL", "MOD_PARENT_ORGANIZATION"];
@@ -51,42 +50,41 @@ export function moderneSessions(getSession) {
         if (!what) {
             return failure("Couldn't start the session", "Give the session a goal.");
         }
-        const interval = every === undefined || every === null || String(every).trim() === "" ? null : intervalOf(every);
+        const interval = String(every ?? "").trim() ? intervalOf(every) : null;
         if (interval === undefined) {
             return failure("Couldn't start the session", `"${String(every).trim()}" is not an interval, such as 6h, 30m or 1d.`);
         }
-        let where;
         let place;
+        let changeset;
+        let where;
         try {
             place = placeOf(workingSet, moderne);
             const mod = findMod();
             if (!mod) {
                 throw new Error("Cannot find the Moderne CLI. Install mod, or put it on the PATH.");
             }
-            const changeset = newChangesetId();
+            changeset = newChangesetId();
             const dir = join(cliHome(), "agent", "started", changeset);
             mkdirSync(dir, { recursive: true });
             const prompt = join(dir, "prompt.md");
             writeFileSync(prompt, promptOf(what, interval) + "\n");
-            const script = writeScript(dir, { mod, folder: place.folder, profile: place.profile, changeset, prompt });
-            const how = terminalFor({ script, folder: place.folder, title: titleOf(what) });
-            if (!how) {
+            const script = writeScript(dir, { mod, ...place, changeset, prompt });
+            const terminal = terminalFor({ script, folder: place.folder, title: titleOf(what) });
+            if (!terminal) {
                 throw new Error("There is no terminal on this machine to start it in. Set MODERNE_TERMINAL to a program that opens one.");
             }
-            log(`starting a Moderne session in ${place.folder} on changeset ${changeset}: ${how.command} ${how.args.join(" ")}`);
-            where = await openTerminal(how, join(dir, "terminal.log"));
-            place.changeset = changeset;
+            log(`starting a Moderne session in ${place.folder} on changeset ${changeset}: ${terminal.command} ${terminal.args.join(" ")}`);
+            where = await openTerminal(terminal, join(dir, "terminal.log"));
         } catch (e) {
             return failure("Couldn't start the session", e.message);
         }
-        const canvas = await openChangesetCanvas(place.changeset);
-        return answerOf({ where, place, interval, canvas });
+        const canvas = await openChangesetCanvas(changeset);
+        return answerOf({ where, ...place, changeset, interval, canvas });
     }
 
     // The answer the agent relays: where the session runs, how its passes reach the changeset canvas, and the steps
     // to watch it in the Copilot app that the user hasn't been told yet.
-    function answerOf({ where, place, interval, canvas }) {
-        const { folder, profile, changeset } = place;
+    function answerOf({ where, folder, profile, changeset, interval, canvas }) {
         const lines = [
             `The Moderne session started in ${where} on this machine. It runs mod copilot chat in ${folder}` +
             (profile ? ` with the Moderne CLI profile ${profile}.` : "."),
@@ -139,7 +137,7 @@ export function moderneSessions(getSession) {
 }
 
 // The session's prompt. A session that repeats schedules itself first, then does its first pass.
-export function promptOf(goal, interval) {
+function promptOf(goal, interval) {
     if (!interval) {
         return goal;
     }
@@ -148,20 +146,21 @@ export function promptOf(goal, interval) {
 }
 
 // An interval as manage_schedule takes it, such as 6h, from "6h", "6 hours" or "every 6 hours". Undefined for anything else.
-export function intervalOf(text) {
+function intervalOf(text) {
     const match = /^(?:every\s+)?(\d{1,4})\s*(s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|d|days?)$/i.exec(String(text).trim());
-    return match && Number(match[1]) > 0 ? `${Number(match[1])}${UNITS[match[2][0].toLowerCase()]}` : undefined;
+    return match && Number(match[1]) > 0 ? `${Number(match[1])}${match[2][0].toLowerCase()}` : undefined;
 }
 
 // The folder the session works in and the CLI profile it uses. The folder is the one the agent names, or else the
 // working set of the Moderne it names, or of the one moderne_unbox set up last. The profile is that Moderne's.
 function placeOf(workingSet, moderne) {
     const known = launches();
-    let launch = null;
+    let launch;
     if (moderne) {
-        launch = known.find((l) => l.name === String(moderne).trim());
+        const name = String(moderne).trim();
+        launch = known.find((l) => l.name === name);
         if (!launch) {
-            throw new Error(`No Moderne named "${String(moderne).trim()}" was unboxed on this machine.`);
+            throw new Error(`No Moderne named "${name}" was unboxed on this machine.`);
         }
     }
     let folder;
@@ -171,21 +170,15 @@ function placeOf(workingSet, moderne) {
             throw new Error(`"${given}" is not an absolute path. Give the working set's folder, such as /home/me/repos.`);
         }
         folder = resolve(given);
-        launch ??= known.find((l) => resolve(l.workingSet) === folder) ?? null;
+        launch ??= known.find((l) => resolve(l.workingSet) === folder);
     } else {
-        launch ??= known.sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")))[0] ?? null;
-        folder = launch ? resolve(launch.workingSet) : null;
+        launch ??= known.sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")))[0];
+        if (!launch) {
+            throw new Error("There is no working set to start it in. Pass workingSet, or set up a Moderne with moderne_unbox first.");
+        }
+        folder = resolve(launch.workingSet);
     }
-    if (!folder) {
-        throw new Error("There is no working set to start it in. Pass workingSet, or set up a Moderne with moderne_unbox first.");
-    }
-    let directory = false;
-    try {
-        directory = statSync(folder).isDirectory();
-    } catch {
-        // not there
-    }
-    if (!directory) {
+    if (!isFolder(folder)) {
         throw new Error(`There is no folder at ${folder}.`);
     }
     return { folder, profile: typeof launch?.profile === "string" && launch.profile ? launch.profile : null };
@@ -194,7 +187,7 @@ function placeOf(workingSet, moderne) {
 // The Moderne launches moderne_unbox recorded on this machine, as { name, workingSet, profile, startedAt }.
 function launches() {
     const dir = join(cliHome(), "dx");
-    let names = [];
+    let names;
     try {
         names = readdirSync(dir).filter((name) => /^[a-z0-9-]+\.json$/.test(name));
     } catch {
@@ -213,16 +206,17 @@ function launches() {
 // The script the terminal runs: mod copilot chat in the folder, filing under the changeset, in the profile.
 function writeScript(dir, { mod, folder, profile, changeset, prompt }) {
     if (process.platform === "win32") {
-        const value = (s) => String(s).replaceAll("%", "%%");
+        // A batch file reads % as the start of a variable.
+        const escape = (s) => String(s).replaceAll("%", "%%");
         const file = join(dir, "start.cmd");
         writeFileSync(file, [
             "@echo off",
             "rem A Moderne session that Moderne's Copilot extension started.",
-            `cd /d "${value(folder)}"`,
+            `cd /d "${escape(folder)}"`,
             ...CHAT_ENV.map((name) => `set "${name}="`),
             `set "MOD_PARENT_CHANGESET=${changeset}"`,
-            `set "MODERNE_PROFILE=${profile ? value(profile) : ""}"`,
-            `call "${value(mod)}" copilot chat "${value(folder)}" --prompt "@${value(prompt)}"`,
+            `set "MODERNE_PROFILE=${profile ? escape(profile) : ""}"`,
+            `call "${escape(mod)}" copilot chat "${escape(folder)}" --prompt "@${escape(prompt)}"`,
             "",
         ].join("\r\n"));
         return file;
@@ -291,14 +285,9 @@ function trusts(folder) {
         }
         return trusted.some((t) => {
             const dir = resolve(String(t));
-            return folder === dir || folder.startsWith(dir.endsWith("/") || dir.endsWith("\\") ? dir : `${dir}${process.platform === "win32" ? "\\" : "/"}`);
+            return folder === dir || folder.startsWith(dir.endsWith("/") || dir.endsWith("\\") ? dir : `${dir}${sep}`);
         });
     } catch {
         return null;
     }
-}
-
-// A tool result that the agent reads as a failure, with the reason.
-function failure(what, reason) {
-    return { textResultForLlm: `${what}: ${reason}`, resultType: "failure", error: reason };
 }

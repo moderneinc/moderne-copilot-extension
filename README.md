@@ -1,15 +1,12 @@
 # Moderne for GitHub Copilot
 
-A Copilot plugin that sets up [Moderne](https://docs.moderne.io) for a GitHub organization and lets Copilot drive it. Moderne builds a lossless semantic tree (LST) of each repository. Then it searches and changes code across all of them at once.
-
-It works in the GitHub Copilot app and in Copilot CLI.
+A Copilot plugin that sets up [Moderne](https://docs.moderne.io) for a GitHub organization and lets Copilot drive it. Moderne builds a lossless semantic tree (LST) of each repository, then searches and changes code across all of them at once. The plugin works in the GitHub Copilot app and in Copilot CLI.
 
 ## What it does
 
-- **Sets up Moderne.** Ask Copilot to set up Moderne for a GitHub organization. The extension connects to the user's Moderne, signs the Moderne CLI in to it and builds the organization's LSTs on this machine. Ask again to add another organization.
-- **Draws the build.** A canvas draws the code in 3D while Moderne parses it.
-- **Starts long-running sessions.** A `mod copilot chat` session works toward one goal across every repository. It runs once or on a schedule, such as every 6 hours, in a terminal of its own.
-- **Follows a changeset.** A canvas shows a Moderne changeset as agents work on it. Agents on the same changeset can message each other. The extension hands each message to the Copilot session it was sent to.
+Ask Copilot to set up Moderne for a GitHub organization. The extension connects to the user's Moderne, signs the Moderne CLI in to it and builds the organization's LSTs on this machine. A canvas draws the code in 3D while Moderne parses it. Ask again to add another organization.
+
+Copilot can then start a `mod copilot chat` session that works toward one goal across every repository. It runs once or on a schedule, such as every 6 hours, in a terminal of its own. Another canvas shows the changeset it works on. Agents on the same changeset can message each other, and the extension hands each message to the Copilot session it was sent to.
 
 | Kind | Name | What it is for |
 |---|---|---|
@@ -48,62 +45,59 @@ Copilot CLI loads extensions only with experimental features on. Start it with `
 
 The user gives one of two things, in a dialog or in the canvas. Copilot never sees either.
 
-- **A Code Genome Project token**, which Moderne gives a new customer. It starts with `cgp_`. The Code Genome Project starts the customer's Moderne the first time, which takes a few minutes. After that it finds the one they have.
-- **The address of a Moderne the user has**, such as `acme.moderne.io`.
+- A Code Genome Project token, which Moderne gives a new customer. It starts with `cgp_`. The Code Genome Project starts the customer's Moderne the first time, which takes a few minutes. After that it finds the one they have.
+- The address of a Moderne the user has, such as `acme.moderne.io`.
 
 Then the extension:
 
 1. Uses the `mod` on this machine, or installs the Moderne CLI from the user's Moderne.
 2. Signs the CLI in, unless its sign-in works already. The CLI opens the sign-in page in the browser. A Moderne that the Code Genome Project starts signs people in with their GitHub account.
 3. Asks which GitHub organization to build, or whether to add another one. A Moderne that keeps no LSTs from this machine, such as a hosted one, stops here.
-4. Builds the organization in the background with `mod publish ~/moderne/<name> --sync-csv github://github.com/<org> --organization <org> --code-graph`. It clones, builds and publishes one repository at a time. The code graph canvas draws it.
+4. Builds the organization in the background with `mod publish ~/moderne/<name> --sync-csv github://github.com/<org> --organization <org> --code-graph`. It clones, builds and publishes one repository at a time while the code graph canvas draws it.
 5. When the build ends, offers to open Moderne and to start a session, such as "Fix vulnerable dependencies".
 
 Copilot gets a message as each step finishes, so it can tell the user what is happening.
 
 ## Sessions
 
-`moderne_start_session` starts `mod copilot chat <working set> --prompt @<file>` toward a goal.
+`moderne_start_session` starts `mod copilot chat <working set> --prompt @<file>` toward a goal, in a terminal of its own. That is a new cmux tab when Copilot runs inside cmux. Otherwise it is a Ghostty or Terminal window on macOS, a Windows Terminal or console window on Windows, or the first terminal found on Linux. `MODERNE_TERMINAL` names another program.
 
-- **Where it runs.** A new cmux tab when Copilot runs inside cmux. Else a Ghostty or Terminal window on macOS, a Windows Terminal or console window on Windows, or the first terminal found on Linux. `MODERNE_TERMINAL` names another program.
-- **How it repeats.** With `every`, such as `6h`, the session uses Copilot CLI's `/every`. Its prompt asks it to schedule the repeat first and do its first pass at once.
-- **Where it shows.** Its passes land in one changeset, which the `moderne-changeset` canvas shows. The Copilot app lists the session once Settings → Sessions → Show Copilot CLI Sessions is on.
+With `every`, such as `6h`, the session repeats through Copilot CLI's `/every`. Its prompt asks it to schedule the repeat first and do its first pass at once. Every pass lands in the same changeset, which the `moderne-changeset` canvas shows. The Copilot app lists the session once Settings → Sessions → Show Copilot CLI Sessions is on.
 
 ## What it changes on the machine
 
-- **The Moderne CLI's settings.** A CLI with profiles gets a profile for this Moderne, which becomes the active one. An older CLI that points at another Moderne is switched only after the user agrees.
-- **Copilot's `mcp-config.json`.** Copilot's hosted Moderne MCP server is pointed at the same Moderne, with the CLI's token. If there is none, one named `moderne-saas` is added. Other servers stay as they are.
-- **Files under the Moderne CLI's home**, `~/.moderne/cli` or `MODERNE_CLI_HOME`:
+- A Moderne CLI with profiles gets a profile for this Moderne, which becomes the active one. An older CLI that points at another Moderne is switched only after the user agrees.
+- In Copilot's `mcp-config.json`, the hosted Moderne MCP server is pointed at the same Moderne with the CLI's token. If there is none, one named `moderne-saas` is added. Other servers stay as they are.
+- Under the Moderne CLI's home, `~/.moderne/cli` or `MODERNE_CLI_HOME`:
   - `dx/<name>.json` records each Moderne. Only its owner can read it.
   - `dx/<name>-install.log` has the output of the setup commands.
   - `agent/started/<changeset>/` has each session's prompt and script.
-- **A working set**, `~/moderne/<name>`, where builds run.
+- Builds run in a working set, `~/moderne/<name>`.
 
 Tokens never reach the agent or the logs. The extension drops the Code Genome Project token once the Moderne is ready.
 
-## Copilot SDK features it uses
+## Development
 
-- `joinSession` with tools and canvases made with `createCanvas`. Canvases are pages served on loopback, so they run in the Copilot app's WebKit view.
+The plugin follows [Agent Plugins 1.0](https://github.com/agentplugins/agent-plugins-spec/blob/main/spec/1.0.0.md). `plugin.json` is at the root and the skills are in `skills/`. The extension is in `com.github.copilot/extensions/moderne/`, where Copilot looks for it. `copilot --plugin-dir <this repository>` loads the plugin without installing it.
+
+| File in the extension | What it holds |
+|---|---|
+| `extension.mjs` | The entry point: messages between agents, `moderne_attach` and the changeset canvas |
+| `unbox.mjs` | `moderne_unbox` and its canvas |
+| `sessions.mjs`, `terminal.mjs` | `moderne_start_session`, and the terminal each session opens |
+| `code-graph.mjs` | The code graph canvas |
+| `host.mjs` | Finding and running `mod` |
+| `canvas-server.mjs` | The loopback server each canvas's page comes from |
+| `*.html` | The canvases' pages |
+| `vendor/` | The code graph drawing, from [@moderneinc/code-graph](https://www.npmjs.com/package/@moderneinc/code-graph) |
+
+It uses these Copilot SDK features:
+
+- `joinSession` with tools, and canvases made with `createCanvas`. A canvas is a page served on loopback, so it runs in the Copilot app's WebKit view.
 - `session.send` in immediate mode, to hand a busy agent a message from another agent in its current turn.
 - `session.ui.elicitation` for questions. Where the host has no dialogs, the canvas asks instead.
 - `session.rpc.canvas.open`, to open a canvas from a tool.
 - `session.rpc.mcp.startServer` and `restartServer`, after it changes `mcp-config.json`.
-
-## Development
-
-| Path | What it holds |
-|---|---|
-| `extensions/moderne/extension.mjs` | The entry point: messages between agents, `moderne_attach` and the changeset canvas |
-| `extensions/moderne/unbox.mjs` | `moderne_unbox` and its canvas |
-| `extensions/moderne/sessions.mjs`, `terminal.mjs` | `moderne_start_session`, and the terminal each session opens |
-| `extensions/moderne/code-graph.mjs` | The code graph canvas |
-| `extensions/moderne/host.mjs` | Finding and running `mod` |
-| `extensions/moderne/*.html` | The canvases' pages |
-| `extensions/moderne/vendor/` | The code graph drawing, from [@moderneinc/code-graph](https://www.npmjs.com/package/@moderneinc/code-graph) |
-| `skills/` | The three skills, with their templates |
-| `test/` | The tests, a stub of the Copilot SDK, a stand-in `mod` and a stand-in Moderne |
-
-`copilot --plugin-dir <this repository>` loads the plugin without installing it.
 
 ### Tests
 
@@ -123,7 +117,7 @@ By default it plays a new customer, whose Moderne comes up one step every 8 seco
 - `empty`: a Moderne with no LSTs yet.
 - `refuse`: the Code Genome Project can't start a Moderne.
 
-Setup points `mod` at the stand-in, so give Copilot a `MODERNE_CLI_HOME` of its own. The stand-in has no sign-in page, so sign that CLI in first, with the `DX` address and `CLI token` the stand-in prints:
+Setup points `mod` at the stand-in, so give Copilot a `MODERNE_CLI_HOME` of its own. The stand-in has no sign-in page, so sign that CLI in first with the `DX` address and `CLI token` the stand-in prints:
 
 ```sh
 MODERNE_CLI_HOME=<cli home> mod config moderne edit <DX>
@@ -132,4 +126,8 @@ printf '%s\n' '<CLI token>' | MODERNE_CLI_HOME=<cli home> mod config moderne log
 
 ### Update the code graph drawing
 
-`node scripts/vendor-code-graph.mjs <package folder>` copies a newer build of `@moderneinc/code-graph` into `extensions/moderne/vendor/`.
+`node scripts/vendor-code-graph.mjs <package folder>` copies a newer build of `@moderneinc/code-graph` into `com.github.copilot/extensions/moderne/vendor/`.
+
+## License
+
+The [Moderne Source Available License](LICENSE.md).

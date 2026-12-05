@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { createContext, runInContext } from "node:vm";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SRC = join(HERE, "..", "extensions", "moderne");
+const SRC = join(HERE, "..", "com.github.copilot", "extensions", "moderne");
 const WORK = join(HERE, "work");
 const EXT_DIR = join(WORK, "extensions", "moderne");
 const EXT = join(EXT_DIR, "extension.mjs");
@@ -64,7 +64,8 @@ function prepare(name, transform) {
 }
 
 // Each run keeps its records in a CLI home of its own, and its home is a folder of its own, so neither the
-// real ~/.moderne/cli nor a real mod is ever reached.
+// real ~/.moderne/cli nor a real mod is ever reached. Unless a scenario names its own, the terminal and the browser are
+// stand-ins, so a session or a page the extension opens never reaches the machine running the tests.
 let started = 0;
 function startExt(dir, env, options = {}) {
     const environment = {
@@ -81,6 +82,8 @@ function startExt(dir, env, options = {}) {
             TEMP: join(dir, "tmp"), TMP: join(dir, "tmp") } : {}),
         ...env,
     };
+    environment.MODERNE_TERMINAL ??= fakeTerminal(dir).file;
+    environment.BROWSER ??= fakeBrowser(dir, join(dir, "opened.txt"));
     if (WINDOWS) {
         environment.USERPROFILE = environment.HOME;
     }
@@ -2248,6 +2251,8 @@ scenarios.unboxNoScope = async function () {
         ELICIT: JSON.stringify([]),
         CALL_TOOL_NAME: "moderne_unbox",
         CALL_TOOL: JSON.stringify([{}]),
+        // The user has the canvas open, as from Copilot's list of canvases.
+        CANVAS_OPS: JSON.stringify([{ canvas: "moderne-unbox", open: { instanceId: "user", input: {} } }, { wait: 60000 }]),
     });
     await until(() => tools(dir).length === 1, 15_000);
     const host = new URL(dx.url).host;
@@ -2255,6 +2260,9 @@ scenarios.unboxNoScope = async function () {
         "Couldn't add the organization", `${host} won't take LSTs from the account the Moderne CLI is signed in with. It needs ` +
         `the lst:publish scope. Signing in again won't change that. Ask an admin of ${host} for lst:publish, then call ` +
         "moderne_unbox again."), tools(dir)[0]);
+    const shown = await untilStatus(opens(dir).find((r) => r.op.instanceId === "user").result.url, (s) => s?.phase === "failed");
+    check("unbox, no lst:publish: the canvas heads the message with what went wrong, not that the build did not start",
+        shown?.headline === "This account can't publish LSTs" && shown.message.includes("needs the lst:publish scope"), shown);
     await sleep(500);
     check("unbox, no lst:publish: no login, no question and no build", fakeConfigures(dir).length === 0 &&
         elicitations(dir).length === 0 && fakePublishes(dir).length === 0, fakeLog(dir));

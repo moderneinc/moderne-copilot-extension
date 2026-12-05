@@ -1,38 +1,22 @@
-// Unboxes a Moderne: the moderne_unbox tool and the moderne-unbox canvas.
+// The moderne_unbox tool and the moderne-unbox canvas. README.md's "How setup works" walks through the steps.
 //
-// The tool asks the user for their Code Genome Project token, in the host's own dialog or, where the host has
-// none, in the canvas. The same field takes the address of a Moderne the user has. That skips CGP: the CLI is set up
-// for it as below, and a Moderne whose installer names no LST store ends ready, with nothing to build. For a token,
-// the tool asks CGP for the Moderne DX of that token. CGP starts one the first time a customer's
-// token asks, or answers with the one they have. Then this follows the DX until it is ready and sets up the Moderne
-// CLI for it. A mod already on this machine is used. Where there is none, DX's installer runs: `curl <url>/cli |
-// bash`. A CLI with profiles keeps the DX in a profile of its own, which becomes the active one, so no other tenant
-// is repointed. The CLI signs in with its own login, `mod config moderne login --device-code`, which makes a personal
-// access token in the user's name. The canvas shows its code and opens its sign-in page. Each login makes a new
-// token, so a CLI whose sign-in still works keeps it. Then the canvas asks which GitHub organization to build,
-// saying what the DX's store has. Then it starts `mod publish --sync-csv github://github.com/<org> --organization
-// <org> --code-graph` and opens the code graph canvas on it. The agent hears about each of those steps in a message,
-// so it can talk to the user while they happen.
+// Called again once the CLI is signed in to a Moderne this machine unboxed, the tool needs no token and no CGP. It
+// asks which organization to add and builds it with the CLI's own token, in the same working set, since --sync-csv
+// clones and deletes one repository at a time.
 //
-// Once the CLI is signed in to a Moderne this machine unboxed, calling the tool again needs no token and no CGP.
-// It asks which organization to add, and builds it with the CLI's own token. Every organization builds in the
-// same folder, since --sync-csv clones and deletes one repository at a time. DX keeps the other organizations'
-// rows in its store's repos.csv, so --organization builds only the one added.
-//
-// The CGP token is only for CGP, and never reaches the agent. It is kept in the launch's file, which only its owner
+// The CGP token is only for CGP and never reaches the agent. It is kept in the launch's file, which only its owner
 // can read, until the DX is ready. People sign in to a DX that CGP starts now with their GitHub account. One it
-// started before has an admin user. Its password stays in that file and the canvases.
+// started before has an admin user, whose password stays in that file and the canvases.
 //
-// The canvas is served like the others: loopback, a random token at the start of each path, and a Host header
-// that must name the server. It answers GET, and POST only for the user's answers, from its own page.
+// The canvas is served like the others, by canvas-server.mjs. It answers GET, and POST only for the user's answers,
+// from its own page.
 import { spawn } from "node:child_process";
-import { randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, chmodSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { createCanvas } from "@github/copilot-sdk/extension";
-import { cliHome, findMod, kill, log, openInBrowser, spawnMod } from "./host.mjs";
+import { canvasViews, serveCanvas } from "./canvas-server.mjs";
+import { cliHome, failure, findMod, kill, log, openInBrowser, spawnMod } from "./host.mjs";
 
 const PAGE = new URL("./unbox.html", import.meta.url);
 const CANVAS_ID = "moderne-unbox";
@@ -72,11 +56,14 @@ const NEXT = "The moderne-unbox canvas shows each step. You get a message as eac
 const cgpUrl = () => (process.env.MODERNE_DX_CGP_URL || "https://api.codegenomeproject.org").replace(/\/+$/, "");
 const launchesDir = () => join(cliHome(), "dx");
 const fileOf = (name) => join(launchesDir(), `${name}.json`);
+const logOf = (record, what) => join(launchesDir(), `${record.name}-${what}.log`);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// " It said: <text>", or nothing where there is no text.
+const itSaid = (text) => (text ? ` It said: ${text}` : "");
 
 // Something the user can act on, worded for them. Anything else that goes wrong is a bug, logged with its stack.
 // `headline` replaces the canvas's headline, for an end that isn't Moderne failing.
-export class UnboxError extends Error {
+class UnboxError extends Error {
     constructor(message, headline = null) {
         super(message);
         this.headline = headline;
@@ -84,15 +71,14 @@ export class UnboxError extends Error {
 }
 
 /**
- * The moderne_unbox tool and the moderne-unbox canvas, for joinSession. `session` is read only once the
+ * The moderne_unbox tool and the moderne-unbox canvas, for joinSession. `session()` is called only once the
  * session has joined, since the tool and canvas are declared before it exists.
  */
-export function unbox(getSession) {
+export function unbox(session) {
     let launch = null; // this session's launch: its record, and what the page shows
-    const panels = new Map(); // canvas instanceId -> true while open
-    let view = null; // Promise<{ server, url }> of the canvas's server, while any panel shows it
+    // Every panel shows the one launch, so they share one server.
+    const views = canvasViews(() => serveCanvas("the unbox canvas", respond));
 
-    const session = () => getSession();
     const elicits = () => !!session()?.capabilities?.ui?.elicitation;
     // `signingIn` is the code and the page of a login waiting for the user.
     const newLaunch = (record = null) => ({ record, question: null, failure: null, signingIn: null, done: false });
@@ -153,8 +139,8 @@ export function unbox(getSession) {
 
     // --- asking the user --------------------------------------------------------------------------
 
-    // Asks in the canvas, which this opens. With `dialog`, it asks in the host's dialog instead where there is one;
-    // only the tool's own questions use it, since the Copilot app can leave a dialog asked after the tool returned
+    // Asks in the canvas, which this opens. With `dialog`, it asks in the host's dialog instead where there is one.
+    // Only the tool's own questions use it, since the Copilot app can leave a dialog asked after the tool returned
     // unseen. `fields` are text inputs the user fills, with `value` filled in already, and `choices` the buttons
     // they pick from. In a dialog every field is required, since Accept picks the first choice and Decline or Cancel
     // dismisses it. `message` replaces the dialog's headline and text, and `note` says what was wrong with the last
@@ -271,10 +257,8 @@ export function unbox(getSession) {
             log(`could not tell which Moderne the CLI is signed in to: ${e.stack || e}`);
             return null;
         });
-        if (known && building(known.record)) {
-            launch.record = known.record;
-            launch.done = true;
-            return stillBuilding(known.record);
+        if (building(known?.record)) {
+            return endWhileBuilding(known.record);
         }
         const work = known ? () => addAgain(known, given) : () => unboxNow(given);
         if (elicits()) {
@@ -307,10 +291,8 @@ export function unbox(getSession) {
             const instance = await find(token);
             // One file for each Moderne. A Moderne this machine built before keeps what it built.
             const before = readLaunch(fileOf(instance.name));
-            if (before && building(before)) {
-                launch.record = before;
-                launch.done = true;
-                return stillBuilding(before);
+            if (building(before)) {
+                return endWhileBuilding(before);
             }
             const record = {
                 ...before,
@@ -368,10 +350,8 @@ export function unbox(getSession) {
     function connectNow(url, given) {
         const host = hostOf(url);
         const before = launches().find((r) => r.host === host);
-        if (before && building(before)) {
-            launch.record = before;
-            launch.done = true;
-            return stillBuilding(before);
+        if (building(before)) {
+            return endWhileBuilding(before);
         }
         const name = before?.name ?? nameOf(host);
         const now = new Date().toISOString();
@@ -388,7 +368,7 @@ export function unbox(getSession) {
             organizations: before?.organizations ?? [],
             store: undefined, // read again from its installer
             // It is up already, so only the CLI's step is left.
-            steps: Object.fromEntries(["machine", "name", "certificate", "start"].map((id) => [id, { state: "DONE", since: now }])),
+            steps: Object.fromEntries([...CGP_STEPS, "start"].map((id) => [id, { state: "DONE", since: now }])),
         };
         launch.record = record;
         save(record);
@@ -460,7 +440,7 @@ export function unbox(getSession) {
         if (!profiles || !record.profile || profiles.some((p) => p.active && p.name === record.profile)) {
             return false;
         }
-        await runOrStop(findMod(), ["config", "profiles", "use", record.profile], join(launchesDir(), `${record.name}-install.log`),
+        await runOrStop(findMod(), ["config", "profiles", "use", record.profile], logOf(record, "install"),
             `The Moderne CLI could not make ${record.profile} its active profile.`);
         return true;
     }
@@ -480,12 +460,7 @@ export function unbox(getSession) {
         } catch (e) {
             throw new UnboxError(`The Code Genome Project did not answer: ${e.cause?.message ?? e.message}`);
         }
-        let body = null;
-        try {
-            body = await response.json();
-        } catch {
-            // not JSON
-        }
+        const body = await response.json().catch(() => null);
         return { status: response.status, body };
     }
 
@@ -516,7 +491,7 @@ export function unbox(getSession) {
         const name = String(body?.name ?? "");
         const url = String(body?.url ?? "");
         const api = String(body?.api ?? "");
-        if (!NAME.test(name) || !/^https?:\/\/[^/\s]+$/.test(url) || !/^https?:\/\/[^/\s]+$/.test(api)) {
+        if (!NAME.test(name) || ![url, api].every((origin) => /^https?:\/\/[^/\s]+$/.test(origin))) {
             throw new UnboxError("The Code Genome Project answered with a Moderne it did not name.");
         }
         if (body.state === "FAILED" || (Array.isArray(body.steps) && body.steps.some((step) => step?.state === "FAILED"))) {
@@ -586,7 +561,7 @@ export function unbox(getSession) {
 
     // Follows the DX until it is ready, then sets up the Moderne CLI for it and builds what the user picks. `given` is
     // the organization the agent named, which the question fills in.
-    async function follow(record, given = "") {
+    async function follow(record, given) {
         if (record.via === "address") {
             // A Moderne the user has is up already. Its installer says whether it keeps LSTs this machine builds.
             if (record.store === undefined) {
@@ -624,7 +599,6 @@ export function unbox(getSession) {
             record.admin = adminOf(instance.admin) ?? record.admin;
             save(record);
         }
-        // The CGP token was only for CGP.
         delete record.cgpToken;
         save(record);
         // CGP has set up its name and certificate by now. Asking for it sooner would leave a resolver holding the
@@ -677,7 +651,7 @@ export function unbox(getSession) {
     // go. Each login makes a new personal access token, so a CLI already pointed at the DX keeps its sign-in while the
     // store takes it. The step notes whether mod was installed. Answers the CLI's token and what the store lists.
     async function setUpCli(record) {
-        const logFile = join(launchesDir(), `${record.name}-install.log`);
+        const logFile = logOf(record, "install");
         writeFileSync(logFile, "", { mode: 0o600 });
         let mod = findMod();
         record.steps.cli = { ...record.steps.cli, how: mod ? "point" : "install" };
@@ -788,10 +762,9 @@ export function unbox(getSession) {
             ({ ended, output } = await runLogin(mod, record, logFile, true));
         }
         if (ended.code !== 0) {
-            const said = ended.error ?? failureOf(output);
-            throw new UnboxError(`The Moderne CLI did not sign in to ${record.host}` + (ended.timedOut
-                ? ` within ${ended.timedOut} minutes.` : `.${said ? ` It said: ${said}` : ""}`) + ` Its log is ${logFile}.`,
-            "The Moderne CLI did not sign in");
+            const why = ended.timedOut ? ` within ${ended.timedOut} minutes.` : `.${itSaid(ended.error ?? failureOf(output))}`;
+            throw new UnboxError(`The Moderne CLI did not sign in to ${record.host}${why} Its log is ${logFile}.`,
+                "The Moderne CLI did not sign in");
         }
     }
 
@@ -818,13 +791,16 @@ export function unbox(getSession) {
             const read = (data) => {
                 output += data;
                 appendFileSync(logFile, data);
-                if (!signedIn && /^Login successful/m.test(output)) {
+                if (signedIn) {
+                    return;
+                }
+                if (/^Login successful/m.test(output)) {
                     // What is left is the token and the recipe marketplace's sync.
                     signedIn = true;
                     launch.signingIn = null;
                     clearTimeout(timer);
                     timer = stop(INSTALL_TIMEOUT_MS);
-                } else if (!signedIn && !launch.signingIn) {
+                } else if (!launch.signingIn) {
                     launch.signingIn = deviceCode ? deviceCodeIn(output) : browserPageIn(output);
                     if (launch.signingIn) {
                         openCanvas();
@@ -864,8 +840,7 @@ export function unbox(getSession) {
     async function runOrStop(mod, args, logFile, what, profile = null) {
         const { code, output } = await runLogged(mod, args, logFile, profile);
         if (code !== 0) {
-            const said = failureOf(output);
-            throw new UnboxError(`${what}${said ? ` It said: ${said}` : ""} Its log is ${logFile}.`, "The Moderne CLI is not set up");
+            throw new UnboxError(`${what}${itSaid(failureOf(output))} Its log is ${logFile}.`, "The Moderne CLI is not set up");
         }
     }
 
@@ -929,9 +904,8 @@ export function unbox(getSession) {
             });
         });
         if (ended.code !== 0) {
-            const tail = lastLines(logFile, 6);
-            throw new UnboxError(`curl -fsSL ${record.url}/cli | bash ${ended.timedOut ? "did not finish within 20 minutes" : "failed"}.` +
-                `${tail ? ` It said: ${tail}` : ""} Its log is ${logFile}.`);
+            const how = ended.timedOut ? `did not finish within ${INSTALL_TIMEOUT_MS / 60_000} minutes` : "failed";
+            throw new UnboxError(`curl -fsSL ${record.url}/cli | bash ${how}.${itSaid(lastLines(logFile, 6))} Its log is ${logFile}.`);
         }
     }
 
@@ -989,7 +963,7 @@ export function unbox(getSession) {
             throw new UnboxError("There is no mod on this machine. The log of the Moderne CLI's install is beside the launch's file.");
         }
         mkdirSync(record.workingSet, { recursive: true });
-        const logFile = join(launchesDir(), `${record.name}-publish.log`);
+        const logFile = logOf(record, "publish");
         const out = openSync(logFile, "w", 0o600);
         // DX joins the listing into its store's repos.csv, and mod reads that back. --organization builds only this one.
         // mod matches it to the listing's org1, GitHub's own spelling, with case aside.
@@ -1005,7 +979,7 @@ export function unbox(getSession) {
         closeSync(out);
         child.unref();
         const build = { organization, pid: child.pid, startedAt: new Date().toISOString(), log: logFile, command: `mod ${args.join(" ")}` };
-        child.on("close", (code) => ended(record, build, code));
+        child.on("close", (code) => buildEnded(record, build, code));
         const first = record.organizations.length === 0;
         record.build = build;
         record.organizations = [...record.organizations.filter((o) => o !== organization), organization];
@@ -1022,7 +996,7 @@ export function unbox(getSession) {
     }
 
     // A build's end, in the launch's file and in a message.
-    function ended(record, build, code) {
+    function buildEnded(record, build, code) {
         const summary = lastLines(build.log, 40).match(/Published \d+ LSTs?;[^\n]*/)?.[0];
         // The file, not the record in hand, which may be older than what another call saved since.
         const now = readLaunch(fileOf(record.name));
@@ -1052,28 +1026,36 @@ export function unbox(getSession) {
         }
     }
 
+    // A launch that failed in the background, in the canvas and in a message.
     function fail(headline, e) {
-        const message = e instanceof UnboxError ? e.message : `${e.message || e}`;
-        if (!(e instanceof UnboxError)) {
-            log(`unbox failed: ${e.stack || e}`);
-        }
-        const shown = e?.headline ?? headline;
-        if (launch) {
-            launch.failure = { headline: shown, message };
-        }
-        tell(`${shown}: ${message}`);
+        const shown = showFailure(headline, e, "unbox failed");
+        tell(`${shown.headline}: ${shown.message}`);
     }
 
-    // A failure inside the tool call: the canvas shows it under `headline`, and the agent reads it as the tool's result.
+    // A failure inside the tool call: the canvas shows it, and the agent reads it as the tool's result.
     function failedNow(what, e, headline = what) {
-        const message = e instanceof UnboxError ? e.message : `${e.message || e}`;
+        return failure(what, showFailure(headline, e, "could not unbox").message);
+    }
+
+    // Shows the failure in the canvas under the error's own headline, or `headline` when it has none, and answers both.
+    // Anything but an UnboxError is a bug, logged with its stack after `logged`.
+    function showFailure(headline, e, logged) {
+        const shown = { headline: e?.headline ?? headline, message: e instanceof UnboxError ? e.message : `${e.message || e}` };
         if (!(e instanceof UnboxError)) {
-            log(`could not unbox: ${e.stack || e}`);
+            log(`${logged}: ${e.stack || e}`);
         }
         if (launch) {
-            launch.failure = { headline, message };
+            launch.failure = shown;
         }
-        return failure(what, message);
+        return shown;
+    }
+
+    // Ends this launch at a build this machine is still running for the Moderne. Answers what the agent hears.
+    function endWhileBuilding(record) {
+        launch.record = record;
+        launch.done = true;
+        return `A build of ${record.build.organization} for Moderne at ${record.url} is still running on this machine. ` +
+            "Wait until it finishes. Then call moderne_unbox again.";
     }
 
     // A message to the agent, queued behind what it is doing.
@@ -1086,7 +1068,7 @@ export function unbox(getSession) {
 
     // Opened by the extension itself, so it doesn't wait on the agent. A host that can't asks the agent to.
     async function openCanvas() {
-        if (panels.size > 0) {
+        if (views.open) {
             return;
         }
         try {
@@ -1104,82 +1086,35 @@ export function unbox(getSession) {
             "once it is ready. moderne_unbox opens it.",
         inputSchema: { type: "object", properties: {} },
         open: async ({ instanceId }) => {
-            panels.set(instanceId, true);
-            view ??= serve().catch((e) => {
-                view = null;
-                throw e;
-            });
-            const { url } = await view;
+            const url = await views.show(instanceId, CANVAS_ID);
             return { url, title: launch?.record?.host ? `Moderne ${launch.record.host}` : "Moderne" };
         },
-        onClose: ({ instanceId }) => {
-            panels.delete(instanceId);
-            if (panels.size === 0 && view) {
-                const closing = view;
-                view = null;
-                closing.then(({ server }) => {
-                    server.close();
-                    server.closeAllConnections();
-                }, () => {});
-            }
-        },
+        onClose: ({ instanceId }) => views.close(instanceId),
     });
 
-    async function serve() {
-        const token = randomBytes(32).toString("base64url");
-        const server = createServer((req, res) => {
-            respond(req, res, token, server.address().port).catch((e) => {
-                log(`unbox canvas request failed: ${e.message}`);
-                res.destroy();
-            });
-        });
-        await new Promise((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
-        const { port } = server.address();
-        log(`showing the unbox canvas on port ${port}`);
-        return { server, url: `http://127.0.0.1:${port}/${token}/` };
-    }
-
-    async function respond(req, res, token, port) {
-        const send = (status, type, body) => {
-            res.writeHead(status, {
-                "Content-Type": type,
-                "Cache-Control": "no-store",
-                "X-Content-Type-Options": "nosniff",
-                "Referrer-Policy": "no-referrer",
-            });
-            res.end(body);
-        };
-        const origin = `http://127.0.0.1:${port}`;
-        const url = new URL(req.url, origin);
-        const [, given, ...rest] = url.pathname.split("/");
-        const expected = Buffer.from(token);
-        const actual = Buffer.from(given ?? "");
-        if (req.headers.host !== `127.0.0.1:${port}` || rest.length === 0 ||
-            actual.length !== expected.length || !timingSafeEqual(actual, expected)) {
-            return send(404, "text/plain", "Not found");
-        }
-        const route = rest.join("/");
+    async function respond({ req, route, fromPage, send }) {
         if (req.method === "GET" && route === "") {
             return send(200, "text/html; charset=utf-8", readFileSync(PAGE));
         }
         if (req.method === "GET" && route === "status") {
             return send(200, "application/json", JSON.stringify(statusOf()));
         }
-        // Answers come only from this page: a JSON body and this server's own origin.
-        if (req.method === "POST" && route === "answer" && req.headers.origin === origin &&
-            /^application\/json\b/.test(req.headers["content-type"] ?? "")) {
-            const body = await readBody(req);
-            return answer(body) ? send(204, "text/plain", "") : send(409, "text/plain", "No such question");
+        // POSTs come only from this page, and an answer has a JSON body.
+        if (fromPage) {
+            if (route === "answer" && /^application\/json\b/.test(req.headers["content-type"] ?? "")) {
+                const body = await readBody(req);
+                return answer(body) ? send(204, "text/plain", "") : send(409, "text/plain", "No such question");
+            }
+            if (route === "open" && launch?.record?.url) {
+                openInBrowser(launch.record.url);
+                return send(204, "text/plain", "");
+            }
+            if (route === "sign-in" && launch?.signingIn) {
+                openInBrowser(launch.signingIn.url);
+                return send(204, "text/plain", "");
+            }
         }
-        if (req.method === "POST" && route === "open" && req.headers.origin === origin && launch?.record?.url) {
-            openInBrowser(launch.record.url);
-            return send(204, "text/plain", "");
-        }
-        if (req.method === "POST" && route === "sign-in" && req.headers.origin === origin && launch?.signingIn) {
-            openInBrowser(launch.signingIn.url);
-            return send(204, "text/plain", "");
-        }
-        send(404, "text/plain", "Not found");
+        return false;
     }
 
     // --- picking up a launch again ----------------------------------------------------------------
@@ -1254,7 +1189,8 @@ function signInOf(record) {
 // A store with LSTs gets asked whether to add another. The canvas names the Moderne above the question, and the
 // dialog in its sentence.
 function organizationQuestion(record, stored, given) {
-    const fields = [organizationField(given)];
+    const fields = [{ id: "organization", label: "GitHub organization", example: "spring-petclinic", value: given ?? "",
+        description: "Its repositories are built on this machine." }];
     if (stored?.length) {
         const has = `already has LSTs for ${listed(stored)}.`;
         return {
@@ -1276,9 +1212,6 @@ function organizationQuestion(record, stored, given) {
         choices: [{ id: "build", label: "Build it" }, { id: "later", label: "Not now" }],
     };
 }
-
-const organizationField = (value = "") => ({ id: "organization", label: "GitHub organization", example: "spring-petclinic",
-    value, description: "Its repositories are built on this machine." });
 
 // "github.com/github (3 repositories) and github.com/openrewrite (1 repository)", the largest first, and a count
 // past the third.
@@ -1435,7 +1368,7 @@ function partsOf(cloneUrl) {
 
 // The launches recorded on this machine, one file for each Moderne.
 function launches() {
-    let files = [];
+    let files;
     try {
         files = readdirSync(launchesDir()).filter((file) => /^[a-z0-9-]+\.json$/.test(file));
     } catch {
@@ -1468,10 +1401,10 @@ function isTenant(record, tenant) {
     return !!host && (host === record.host || host === hostOf(record.api));
 }
 
-// Whether a build this machine started for the Moderne is still running. Its process outlives the extension's,
-// so it is asked after itself.
+// Whether a build this machine started for the Moderne, if any, is still running. Its process outlives the
+// extension's, so it is asked after itself.
 function building(record) {
-    if (!record.build?.pid || record.build.endedAt) {
+    if (!record?.build?.pid || record.build.endedAt) {
         return false;
     }
     try {
@@ -1480,11 +1413,6 @@ function building(record) {
     } catch (e) {
         return e.code === "EPERM";
     }
-}
-
-function stillBuilding(record) {
-    return `A build of ${record.build.organization} for Moderne at ${record.url} is still running on this machine. ` +
-        "Wait until it finishes. Then call moderne_unbox again.";
 }
 
 // What became of the Moderne CLI on this machine, for the agent. A step that doesn't say which way was an install,
@@ -1544,7 +1472,7 @@ export function tokenOrAddress(value) {
 
 // A Moderne's address as https://host, from acme.moderne.io, https://acme.moderne.io or either with a trailing slash. An
 // address given with http:// keeps it, as a DX on loopback needs. Null for anything that isn't a host.
-export function addressOf(text) {
+function addressOf(text) {
     let url;
     try {
         url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
@@ -1566,8 +1494,7 @@ async function checkSignIn(mod, record) {
     if (/did not accept the token|Not logged in to|Invalid token/.test(err + out)) {
         return { status: 401, organizations: null };
     }
-    const said = failureOf(err || out);
-    throw new UnboxError(`${record.host} did not answer the Moderne CLI.${said ? ` It said: ${said}` : ""}`, "The Moderne CLI is not set up");
+    throw new UnboxError(`${record.host} did not answer the Moderne CLI.${itSaid(failureOf(err || out))}`, "The Moderne CLI is not set up");
 }
 
 // The auth server a DX names at its API's /cli/config, which needs no sign-in. Null where it names none, or doesn't
@@ -1713,11 +1640,6 @@ function hostOf(url) {
     } catch {
         return null;
     }
-}
-
-// The tool result the agent reads when unboxing could not go on.
-function failure(what, reason) {
-    return { textResultForLlm: `${what}: ${reason}`, resultType: "failure", error: reason };
 }
 
 function save(record) {
