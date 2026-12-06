@@ -21,6 +21,7 @@
     --mc-muted: #62627a;
     --mc-border: rgba(35, 35, 66, 0.12);
     --mc-link: #0046b5;
+    --ink: var(--text-color-default, var(--mc-fg));
     /* Moderne design system 7.6, light. The lanes are moderne-ui's Activity view's. */
     --faint: #a3a3b3;
     --highlight: rgba(62, 123, 246, 0.1);
@@ -40,6 +41,7 @@
   @media (prefers-color-scheme: dark) {
     :root:not([data-color-mode="light"]):not([data-theme-tone="light"]) {
       --mc-bg: #0d1117; --mc-fg: #f1f0ea; --mc-muted: #9c9ca8; --mc-border: rgba(240, 240, 246, 0.12); --mc-link: #73aaff;
+      --ink: var(--text-color-muted, var(--mc-muted));
       --faint: #6e6e7e; --highlight: rgba(127, 169, 249, 0.16); --brand: #7fa9f9;
       --lane-run: #b98af0; --lane-search: #3fc7a2; --active-solid: #825ae1; --success-solid: #37c36e;
       --error-fg: #fa826f; --error-solid: #eb4b2d; --neutral-solid: #6e6e7e; --canceled-solid: #948876; --queued-solid: #a07deb;
@@ -49,6 +51,7 @@
   }
   :root[data-color-mode="dark"], :root[data-theme-tone="dark"] {
     --mc-bg: #0d1117; --mc-fg: #f1f0ea; --mc-muted: #9c9ca8; --mc-border: rgba(240, 240, 246, 0.12); --mc-link: #73aaff;
+    --ink: var(--text-color-muted, var(--mc-muted));
     --faint: #6e6e7e; --highlight: rgba(127, 169, 249, 0.16); --brand: #7fa9f9;
     --lane-run: #b98af0; --lane-search: #3fc7a2; --active-solid: #825ae1; --success-solid: #37c36e;
     --error-fg: #fa826f; --error-solid: #eb4b2d; --neutral-solid: #6e6e7e; --canceled-solid: #948876; --queued-solid: #a07deb;
@@ -118,6 +121,13 @@
   .item.dim .name, .item.dim .l2 { color: var(--faint); }
   .older { padding: 8px 0 0 var(--gutter); font-size: 12px; }
 
+  /* Nothing has run yet: moderne-ui's DevCenter drawing in the middle of the pane, and what the agent is doing. */
+  .blank { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    min-height: calc(100vh - 110px); padding: 0 0 8vh 16px; text-align: center; }
+  .blank svg { height: 150px; width: auto; max-width: 80%; margin-bottom: 14px; color: var(--ink); }
+  .blank h2 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }
+  .blank p { max-width: 300px; color: var(--muted); text-wrap: balance; }
+
   /* Status glyphs: queued a hollow dot, running a spinner, the rest filled. */
   .glyph { display: inline-flex; flex: none; width: 14px; height: 14px; }
   .glyph.running { border-radius: 50%; border: 2px solid var(--active-solid); border-right-color: transparent; animation: spin 0.9s linear infinite; }
@@ -173,6 +183,7 @@
 <p id="sub" class="sub" role="status"></p>
 <p id="error" class="error" hidden></p>
 <main id="main"></main>
+<template id="drawing"><!-- drawing --></template>
 <script>
 "use strict";
 
@@ -694,6 +705,30 @@ function subOf(node, organization, children) {
   return parts.flatMap((p, i) => (i ? [" · ", p] : [p])).flat(Infinity).filter(Boolean);
 }
 
+// What the agents on the changeset are doing, as a headline and a line under it, for a changeset nothing has run under.
+const BLANK = {
+  working: ["Nothing has run yet", "The agent is working. Its recipe runs and searches show here as it starts them."],
+  stalled: ["Nothing has run yet", "The agent hasn't made progress in five minutes."],
+  waiting: ["Nothing has run yet", "The agent is waiting for a message. Tell it what to do next in the chat."],
+  away: ["Nothing has run yet", "The agent's session stopped. Messages wait for it until it resumes."],
+  ended: ["Nothing ran", "The agent ended without running a recipe or a search."],
+  none: ["Nothing has run yet", "Recipe runs and searches under this changeset show here."],
+};
+
+function agentsNow(node) {
+  const agents = node.review?.agents || [];
+  const states = agents.filter((a) => a.status === "RUNNING").map((a) => a.heartbeat?.state);
+  if (states.length) return states.every((s) => s === "IDLE") ? "waiting" : states.every((s) => s === "IDLE" || s === "STALLED") ? "stalled" : "working";
+  return agents.some((a) => a.status === "AWAY") ? "away" : agents.length ? "ended" : "none";
+}
+
+function blank(node) {
+  const [title, line] = BLANK[agentsNow(node)];
+  const drawing = $("drawing").content.firstElementChild?.cloneNode(true);
+  drawing?.setAttribute("aria-hidden", "true");
+  return h("div", { class: "blank" }, drawing || "", h("h2", null, title), h("p", null, line));
+}
+
 function render(error) {
   if (error !== undefined) {
     $("error").hidden = !error;
@@ -722,7 +757,7 @@ function render(error) {
   if (opened && !rows.some((r) => r.key === opened.key)) opened = null;
   $("main").replaceChildren(
     rows.length ? h("div", { class: "list" }, rows.map((row) => [rowItem(row), opened?.key === row.key ? peekSection(opened) : null]).flat())
-      : h("p", { class: "sub" }, "Nothing has run under this changeset yet."),
+      : blank(node),
     count > children.length ? h("p", { class: "older muted" }, `${plural(count - children.length, "older changeset")} are in Moderne.`) : "");
   if (reveal) {
     [...document.querySelectorAll(".peek .r")].find((el) => el.dataset.key === reveal)?.scrollIntoView({ block: "nearest" });
@@ -754,9 +789,11 @@ async function fetchJson(path) {
   }
 }
 
+// A run in progress, or an agent that may start one, is read again sooner.
 function anyRunning() {
-  const children = last?.data?.organization?.children?.edges || [];
-  return children.some((e) => running(e.node));
+  const org = last?.data?.organization;
+  return (org?.children?.edges || []).some((e) => running(e.node)) ||
+    (org?.changeset?.edges?.[0]?.node.review?.agents || []).some((a) => a.status === "RUNNING");
 }
 
 async function read() {

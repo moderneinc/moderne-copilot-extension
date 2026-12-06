@@ -891,6 +891,8 @@ scenarios.canvasServe = async function () {
     const page = await get(url);
     check("canvas: serves the page", page.status === 200 && page.headers["content-type"] === "text/html; charset=utf-8" &&
         page.body.includes("<title>Moderne changeset</title>"), page.status);
+    check("canvas: the page carries the drawing it shows while nothing has run", /<template id="drawing"><svg [^>]*viewBox=/.test(page.body) &&
+        !page.body.includes("<!-- drawing -->"), page.body.match(/<template id="drawing">.{0,80}/)?.[0]);
     check("canvas: no-store, nosniff, no-referrer, and no CORS headers", page.headers["cache-control"] === "no-store" &&
         page.headers["x-content-type-options"] === "nosniff" && page.headers["referrer-policy"] === "no-referrer" &&
         !Object.keys(page.headers).some((h) => h.startsWith("access-control")), page.headers);

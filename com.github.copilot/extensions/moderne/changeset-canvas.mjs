@@ -14,6 +14,8 @@ import { kindsOfChange } from "./changes.mjs";
 
 const CANVAS_ID = "moderne-changeset";
 const PAGE = new URL("./canvas.html", import.meta.url);
+// moderne-ui's drawing for DevCenter with no runs yet, which the page shows while nothing has run under the changeset.
+const DRAWING = new URL("./no-dashboard-available.svg", import.meta.url);
 const GROUPED = 40; // the repositories a peek reads the files of, to group their changes
 const READS_AT_ONCE = 4;
 const DIFF_CHARS = 64_000; // a longer diff is cut at a line, for the page's sake
@@ -29,7 +31,7 @@ query ModerneChangeset($id: ID!) {
     changeset: changesets(first: 1, where: { id: { _eq: $id } }) {
       edges {
         organization { id name }
-        node { ...Changeset review { agents { tool startedAt } } }
+        node { ...Changeset review { agents { tool status startedAt heartbeat { state } } } }
       }
     }
     children: changesets(first: 100, where: { parent: { id: { _eq: $id } } },
@@ -128,7 +130,8 @@ export function changesetCanvas({ read, webAddress, changesetIdOf, notAChangeset
             return false;
         }
         if (route === "") {
-            return send(200, "text/html; charset=utf-8", readFileSync(PAGE));
+            return send(200, "text/html; charset=utf-8",
+                readFileSync(PAGE, "utf8").replace("<!-- drawing -->", () => readFileSync(DRAWING, "utf8").trim()));
         }
         if (route === "changeset") {
             const [answer, web] = await Promise.all([read(`changeset ${id}`, CHANGESET, { id }), webAddress()]);
