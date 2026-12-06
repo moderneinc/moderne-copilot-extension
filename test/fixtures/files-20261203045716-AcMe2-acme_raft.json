@@ -1,0 +1,35 @@
+{
+ "data": {
+  "organization": {
+   "changesets": {
+    "edges": [
+     {
+      "node": {
+       "repositories": {
+        "edges": [
+         {
+          "node": {
+           "results": {
+            "count": 1,
+            "edges": [
+             {
+              "node": {
+               "path": "internal/raft.go",
+               "diff": {
+                "diff": "diff --git a/internal/raft.go b/internal/raft.go\n--- a/internal/raft.go\n+++ b/internal/raft.go\n@@ -1268,3 +1268,3 @@\n \t}\n-\tfor _, name := range toDelete {\n+\tfor _, name := range toDelete {\n \t\t{{404a3227-49f3-4a42-91aa-d57d8639ff36}}delete{{404a3227-49f3-4a42-91aa-d57d8639ff36}}(r.state, name)\n"
+               }
+              }
+             }
+            ]
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    ]
+   }
+  }
+ }
+}

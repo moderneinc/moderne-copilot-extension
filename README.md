@@ -15,10 +15,11 @@ Copilot can then start a `mod copilot chat` session that works toward one goal a
 | Tool | `moderne_attach` | Attach this Copilot session to a changeset, so other agents can message it |
 | Canvas | `moderne-unbox` | Moderne being set up, step by step, and how to sign in |
 | Canvas | `moderne-code-graph` | A build, drawn in 3D as it parses |
-| Canvas | `moderne-changeset` | A changeset, the changesets under it and the agents on each |
+| Canvas | `moderne-changeset` | A changeset and the runs and searches under it, with what each changed or found, grouped by kind of change |
 | Skill | `unbox-moderne` | When and how Copilot sets up Moderne and starts sessions |
 | Skill | `moderne-sessions` | Sessions on the team's own machines, with a container image and a guide for teammates |
 | Skill | `moderne-fresh-lsts` | Keeping the LSTs current, on a schedule or on every push |
+| Skill | `moderne-changesets` | Answering what a changeset holds and what the agent behind it did |
 
 ## Install
 
@@ -82,7 +83,8 @@ The plugin follows [Agent Plugins 1.0](https://github.com/agentplugins/agent-plu
 
 | File in the extension | What it holds |
 |---|---|
-| `extension.mjs` | The entry point: messages between agents, `moderne_attach` and the changeset canvas |
+| `extension.mjs` | The entry point: messages between agents, `moderne_attach`, and reading Moderne with `mod graphql` |
+| `changeset-canvas.mjs`, `changes.mjs` | The changeset canvas, and how it groups a run's changes into kinds |
 | `unbox.mjs` | `moderne_unbox` and its canvas |
 | `sessions.mjs`, `terminal.mjs` | `moderne_start_session`, and the terminal each session opens |
 | `code-graph.mjs` | The code graph canvas |
@@ -97,6 +99,7 @@ It uses these Copilot SDK features:
 - `session.send` in immediate mode, to hand a busy agent a message from another agent in its current turn.
 - `session.ui.elicitation` for questions. Where the host has no dialogs, the canvas asks instead.
 - `session.rpc.canvas.open`, to open a canvas from a tool.
+- A canvas action, `selection`, that Copilot calls through `invoke_canvas_action` to read what the user has open in the changeset canvas.
 - `session.rpc.mcp.startServer` and `restartServer`, after it changes `mcp-config.json`.
 
 ### Tests

@@ -1,11 +1,11 @@
 <!doctype html>
 <!--
-  The moderne-changeset canvas. extension.mjs serves it next to three JSON routes: changeset, the
-  changeset with the changesets under it, pulls, the pull request state of one commit job, and
-  board, one changeset's message board. The body is a grid: the changesets down the side, newest first, and a column for each agent
-  across, with a mark on every changeset the agent has a session on. The Copilot sessions watching
-  the changeset are named above it, outside the grid. Status, avatar and lane colours are Moderne
-  design system tokens; the surface and text keep the Copilot app's theme tokens.
+  The moderne-changeset canvas. changeset-canvas.mjs serves it next to its routes: changeset, the changeset with the
+  changesets under it; peek, what one of those changed or found, grouped; files, one repository's diffs; and
+  selection, where the page says what is open so Copilot can read it. The body is Moderne's Activity list: the
+  changesets under this one, newest first, reruns of one recipe on one row. Opening a row opens a peek under it: the
+  kinds of change, their repositories, and the open repository's diffs under its row, in one column so a diff has the
+  pane's whole width.
 -->
 <html lang="en">
 <head>
@@ -19,250 +19,177 @@
     --mc-bg: #ffffff;
     --mc-fg: #232342;
     --mc-muted: #62627a;
-    --mc-secondary: #4d4d60;
     --mc-border: rgba(35, 35, 66, 0.12);
     --mc-link: #0046b5;
-    /* Moderne design system 7.6, light. The project lane is moderne-ui's --activity-factory. */
-    --border-subtle: rgba(35, 35, 66, 0.08);
-    --border-strong: rgba(35, 35, 66, 0.5);
+    /* Moderne design system 7.6, light. The lanes are moderne-ui's Activity view's. */
+    --faint: #a3a3b3;
     --highlight: rgba(62, 123, 246, 0.1);
     --brand: #1055e2;
-    --lane-project: #7a2694;
-    --lane-commit-job: #1055e2;
-    --active-fg: #5530a8; --active-solid: #7048c8;
-    --success-fg: #1d5937; --success-solid: #237341;
+    --lane-run: #9d5be8;
+    --lane-search: #27aa88;
+    --active-solid: #7048c8;
+    --success-solid: #237341;
     --error-fg: #c9291c; --error-solid: #d43c2a;
-    --warning-fg: #b68b12; --warning-solid: #b07210;
-    --neutral-fg: #4a453e; --neutral-solid: #706960;
-    --canceled-fg: #5c5040; --canceled-solid: #7a6e5c;
+    --neutral-solid: #a3a3b3;
+    --canceled-solid: #7a6e5c;
     --queued-solid: #9472d4;
-    --user-bg: #232342; --user-fg: #fbfaf6;
-    --av2-fg: #1d5937; --av2-bg: rgba(48, 242, 132, 0.1); --av2-border: rgba(48, 242, 132, 0.35);
-    --av3-fg: #935b00; --av3-bg: rgba(255, 168, 61, 0.1); --av3-border: rgba(255, 168, 61, 0.35);
-    --av4-fg: #e6399b; --av4-bg: rgba(230, 57, 155, 0.14); --av4-border: rgba(230, 57, 155, 0.4);
-    --av6-fg: #0e4a45; --av6-bg: rgba(14, 74, 69, 0.16); --av6-border: rgba(14, 74, 69, 0.42);
-    --av7-fg: #1055e2; --av7-bg: rgba(62, 123, 246, 0.1); --av7-border: rgba(62, 123, 246, 0.35);
+    --del-bg: #fde8e8; --del-fg: #8a1f1f;
+    --add-bg: #e3f5e8; --add-fg: #1d5e34;
+    --hit-bg: #fff1b8;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-color-mode="light"]):not([data-theme-tone="light"]) {
-      --mc-bg: #0d1117; --mc-fg: #f1f0ea; --mc-muted: #9c9ca8; --mc-secondary: #b9b9c6;
-      --mc-border: rgba(240, 240, 246, 0.12); --mc-link: #73aaff;
-      --border-subtle: rgba(240, 240, 246, 0.08); --border-strong: rgba(240, 240, 246, 0.38);
-      --highlight: rgba(127, 169, 249, 0.16); --brand: #7fa9f9;
-      --lane-project: #c282d5; --lane-commit-job: #7fa9f9;
-      --active-fg: #9b73f0; --active-solid: #825ae1; --success-fg: #30f284; --success-solid: #37c36e;
-      --error-fg: #fa826f; --error-solid: #eb4b2d; --warning-fg: #e8ba4c; --warning-solid: #f0a028;
-      --neutral-fg: #aca598; --neutral-solid: #9b9487; --canceled-fg: #a59b8a; --canceled-solid: #948876;
-      --queued-solid: #a07deb; --user-bg: #30f284; --user-fg: #1d5937;
-      --av2-fg: #30f284; --av2-bg: rgba(48, 242, 132, 0.16); --av2-border: rgba(48, 242, 132, 0.42);
-      --av3-fg: #ffa83d; --av3-bg: rgba(255, 168, 61, 0.16); --av3-border: rgba(255, 168, 61, 0.42);
-      --av4-fg: #e6399b; --av4-bg: rgba(230, 57, 155, 0.14); --av4-border: rgba(230, 57, 155, 0.4);
-      --av6-fg: #25d0c0; --av6-bg: rgba(37, 208, 192, 0.16); --av6-border: rgba(37, 208, 192, 0.42);
-      --av7-fg: #3e7bf6; --av7-bg: rgba(62, 123, 246, 0.16); --av7-border: rgba(62, 123, 246, 0.4);
+      --mc-bg: #0d1117; --mc-fg: #f1f0ea; --mc-muted: #9c9ca8; --mc-border: rgba(240, 240, 246, 0.12); --mc-link: #73aaff;
+      --faint: #6e6e7e; --highlight: rgba(127, 169, 249, 0.16); --brand: #7fa9f9;
+      --lane-run: #b98af0; --lane-search: #3fc7a2; --active-solid: #825ae1; --success-solid: #37c36e;
+      --error-fg: #fa826f; --error-solid: #eb4b2d; --neutral-solid: #6e6e7e; --canceled-solid: #948876; --queued-solid: #a07deb;
+      --del-bg: rgba(250, 130, 111, 0.14); --del-fg: #fa9c8c; --add-bg: rgba(48, 242, 132, 0.12); --add-fg: #6ee7a4;
+      --hit-bg: rgba(232, 186, 76, 0.3);
     }
   }
   :root[data-color-mode="dark"], :root[data-theme-tone="dark"] {
-    --mc-bg: #0d1117; --mc-fg: #f1f0ea; --mc-muted: #9c9ca8; --mc-secondary: #b9b9c6;
-    --mc-border: rgba(240, 240, 246, 0.12); --mc-link: #73aaff;
-    --border-subtle: rgba(240, 240, 246, 0.08); --border-strong: rgba(240, 240, 246, 0.38);
-    --highlight: rgba(127, 169, 249, 0.16); --brand: #7fa9f9;
-    --lane-project: #c282d5; --lane-commit-job: #7fa9f9;
-    --active-fg: #9b73f0; --active-solid: #825ae1; --success-fg: #30f284; --success-solid: #37c36e;
-    --error-fg: #fa826f; --error-solid: #eb4b2d; --warning-fg: #e8ba4c; --warning-solid: #f0a028;
-    --neutral-fg: #aca598; --neutral-solid: #9b9487; --canceled-fg: #a59b8a; --canceled-solid: #948876;
-    --queued-solid: #a07deb; --user-bg: #30f284; --user-fg: #1d5937;
-    --av2-fg: #30f284; --av2-bg: rgba(48, 242, 132, 0.16); --av2-border: rgba(48, 242, 132, 0.42);
-    --av3-fg: #ffa83d; --av3-bg: rgba(255, 168, 61, 0.16); --av3-border: rgba(255, 168, 61, 0.42);
-    --av4-fg: #e6399b; --av4-bg: rgba(230, 57, 155, 0.14); --av4-border: rgba(230, 57, 155, 0.4);
-    --av6-fg: #25d0c0; --av6-bg: rgba(37, 208, 192, 0.16); --av6-border: rgba(37, 208, 192, 0.42);
-    --av7-fg: #3e7bf6; --av7-bg: rgba(62, 123, 246, 0.16); --av7-border: rgba(62, 123, 246, 0.4);
+    --mc-bg: #0d1117; --mc-fg: #f1f0ea; --mc-muted: #9c9ca8; --mc-border: rgba(240, 240, 246, 0.12); --mc-link: #73aaff;
+    --faint: #6e6e7e; --highlight: rgba(127, 169, 249, 0.16); --brand: #7fa9f9;
+    --lane-run: #b98af0; --lane-search: #3fc7a2; --active-solid: #825ae1; --success-solid: #37c36e;
+    --error-fg: #fa826f; --error-solid: #eb4b2d; --neutral-solid: #6e6e7e; --canceled-solid: #948876; --queued-solid: #a07deb;
+    --del-bg: rgba(250, 130, 111, 0.14); --del-fg: #fa9c8c; --add-bg: rgba(48, 242, 132, 0.12); --add-fg: #6ee7a4;
+    --hit-bg: rgba(232, 186, 76, 0.3);
   }
   :root {
     --surface: var(--background-color-default, var(--mc-bg));
     --text: var(--text-color-default, var(--mc-fg));
     --muted: var(--text-color-muted, var(--mc-muted));
-    --secondary: var(--mc-secondary);
     --border: var(--border-color-default, var(--mc-border));
     --link: var(--text-color-link, var(--mc-link));
+    --mono: "Geist Mono", var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+    --gutter: 40px;
   }
   * { box-sizing: border-box; }
   body {
     margin: 0;
-    padding: 16px;
+    padding: 16px 16px 24px 0;
     background: var(--surface);
     color: var(--text);
     font-family: Geist, var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
-    font-size: 14px;
-    line-height: 24px;
+    font-size: 13px;
+    line-height: 20px;
   }
-  h1 { margin: 0; flex: 1; min-width: 0; font-size: 18px; line-height: 24px; font-weight: 500; overflow-wrap: anywhere; }
   p { margin: 0; }
-  code { font-family: "Geist Mono", var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; }
-  a { color: var(--link); }
-  ul, ol { list-style: none; margin: 0; padding: 0; }
-  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-  button:disabled { cursor: default; opacity: 0.6; }
-  button:focus-visible, a:focus-visible {
-    outline: 2px solid var(--color-focus-outline, var(--brand));
-    outline-offset: 2px;
-  }
+  code { font-family: var(--mono); font-size: 12px; }
+  a { color: var(--link); text-decoration: none; }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+  button:focus-visible, a:focus-visible { outline: 2px solid var(--color-focus-outline, var(--brand)); outline-offset: 2px; }
   .muted { color: var(--muted); }
-  .secondary { color: var(--secondary); }
-  .small { font-size: 12px; line-height: 18px; }
-  .link { color: var(--link); }
+  .faint { color: var(--faint); }
   .bad { color: var(--error-fg); }
-  .grow { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-  .line { display: flex; flex-wrap: wrap; gap: 0 8px; align-items: center; }
-  .boxed {
-    font-size: 12px; line-height: 20px; padding: 0 8px; border-radius: 4px; border: 1px solid var(--border);
-  }
-
-  /* The head: the changeset's name, and only what the page cannot show another way. */
-  .top { display: flex; gap: 12px; align-items: baseline; }
-  #prompt-toggle { white-space: nowrap; }
-  .prompt { margin-top: 8px; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .grow { flex: 1; min-width: 0; }
   .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .error {
-    margin: 12px 0;
-    padding: 8px 12px;
-    border-radius: 8px;
-    color: var(--error-fg);
-    border: 1px solid var(--error-solid);
-    white-space: pre-wrap;
-  }
+  time { cursor: pointer; white-space: nowrap; }
 
-  /* Who is watching: Copilot sessions attached to the changeset, outside the team. */
-  .watching { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 16px 0 0; }
-  .watcher { display: inline-flex; align-items: center; gap: 6px; }
+  /* The head: the changeset's name and a link to it in Moderne. */
+  .top { display: flex; align-items: center; gap: 12px; padding-left: var(--gutter); }
+  h1 { margin: 0; flex: 1; min-width: 0; font-size: 15px; line-height: 22px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub { padding-left: var(--gutter); color: var(--muted); font-size: 12px; }
+  .error { margin: 12px 0 0 var(--gutter); color: var(--error-fg); white-space: pre-wrap; }
 
-  .avatar {
-    display: inline-flex; align-items: center; justify-content: center; flex: none;
-    width: 20px; height: 20px; border-radius: 50%; font-size: 10px; line-height: 1; font-weight: 600;
-    background: var(--av-bg); color: var(--av-fg); border: 1px solid var(--av-border);
-  }
-  .avatar.big { width: 24px; height: 24px; font-size: 11px; }
-  .avatar.person { --av-bg: var(--user-bg); --av-fg: var(--user-fg); --av-border: transparent; }
+  /* A link to Moderne: a small button with its mark. */
+  .mod { display: inline-flex; align-items: center; gap: 5px; flex: none; padding: 0 9px 0 7px; border: 1px solid color-mix(in srgb, var(--text) 32%, transparent);
+    border-radius: 999px; color: var(--text); font-size: 12px; font-weight: 400; line-height: 20px; white-space: nowrap; }
+  .mod:hover { background: var(--highlight); }
+  .asked { color: var(--muted); font-size: 12px; line-height: 22px; white-space: nowrap; }
+  .mod svg { width: 13px; height: 13px; flex: none; }
 
-  /* Status glyphs: queued a hollow dot, running a spinner in the active colour, the rest filled icons. */
+  /* The list, with Moderne's Activity lane down its left. */
+  .list { position: relative; margin-top: 14px; }
+  .list::before { content: ""; position: absolute; left: calc(var(--gutter) / 2 - 1px); top: 0; bottom: 0; width: 2px;
+    background: color-mix(in srgb, var(--lane-run) 35%, transparent); }
+  .item { position: relative; display: flex; gap: 8px; padding: 6px 0 6px var(--gutter); }
+  .item .dot { position: absolute; left: calc(var(--gutter) / 2 - 4.5px); top: 11px; width: 9px; height: 9px; border-radius: 50%;
+    background: var(--lane-run); box-shadow: 0 0 0 3px var(--surface); }
+  .item.search .dot { background: var(--lane-search); }
+  .item .glyph { margin-top: 3px; }
+  .item .l1 { display: flex; align-items: baseline; gap: 8px; }
+  .item .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item button.name { color: var(--link); }
+  .item .name code { font-size: 12px; }
+  .item .runs, .item .when { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .item .when { margin-left: auto; padding-left: 12px; color: var(--faint); }
+  .item .l2 { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .item.dim .name, .item.dim .l2 { color: var(--faint); }
+  .older { padding: 8px 0 0 var(--gutter); font-size: 12px; }
+
+  /* Status glyphs: queued a hollow dot, running a spinner, the rest filled. */
   .glyph { display: inline-flex; flex: none; width: 14px; height: 14px; }
   .glyph.running { border-radius: 50%; border: 2px solid var(--active-solid); border-right-color: transparent; animation: spin 0.9s linear infinite; }
   .glyph.queued { border-radius: 50%; border: 1.5px solid var(--queued-solid); }
-  .glyph.none { visibility: hidden; }
   @keyframes spin { to { transform: rotate(360deg); } }
-  @media (prefers-reduced-motion: reduce) { .glyph.running { animation: none; } }
-  .state { font-size: 12px; line-height: 18px; font-weight: 500; white-space: nowrap; }
-  .working { color: var(--active-fg); }
-  .idle, .away, .neutral { color: var(--neutral-fg); }
-  .stalled { color: var(--warning-fg); }
-  .succeeded { color: var(--success-fg); }
-  .canceled { color: var(--canceled-fg); }
-  .failed { color: var(--error-fg); }
+  @media (prefers-reduced-motion: reduce) { .glyph.running, .spinner { animation: none; } }
 
-  /* The grid. Each row is display: contents, so its cells line up in the grid's columns. */
-  .grid { display: grid; margin-top: 16px; border-top: 1px solid var(--border); }
-  .r { display: contents; }
-  .r > * { position: relative; border-bottom: 1px solid var(--border-subtle); min-width: 0; }
-  .r.head > * { border-bottom-color: var(--border); }
-  .head .label { display: flex; align-items: flex-end; padding: 0 0 8px; }
-  .agent-head {
-    display: flex; flex-direction: column; align-items: center; gap: 2px; width: 100%;
-    padding: 8px 2px; text-align: center;
-  }
-  .agent-head .who { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; font-weight: 500; }
-  .sel { background: var(--highlight); }
-  .head .sel { border-top-left-radius: 8px; border-top-right-radius: 8px; }
-  .r:last-child .sel { border-bottom-left-radius: 8px; border-bottom-right-radius: 8px; }
-  .left { padding: 9px 12px 10px 0; }
-  .left .title { display: flex; gap: 8px; align-items: flex-start; }
-  .left .title > .glyph, .left .title > .kind { margin-top: 5px; }
-  .left .name { font-weight: 500; overflow-wrap: anywhere; }
-  .left .sub-line { margin-left: 22px; }
-  .ordinal { font-family: "Geist Mono", var(--font-mono, ui-monospace, monospace); font-size: 12px; color: var(--muted); font-weight: 400; }
-  .job .left { padding: 4px 12px 5px 22px; }
-  .kind { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--c); }
-  .kind.project { width: 14px; height: 14px; border: 2px solid var(--c); background: transparent; }
-  .kind.folded { width: 14px; height: 14px; border-radius: 3px; border: 1.2px solid var(--border-strong); background: none; position: relative; }
-  .kind.folded::before, .kind.folded::after { content: ""; position: absolute; background: var(--secondary); left: 50%; top: 50%; transform: translate(-50%, -50%); }
-  .kind.folded::before { width: 6px; height: 1.2px; }
-  .kind.folded::after { width: 1.2px; height: 6px; }
+  /* While something is read: the design system's loading spinner, in the text colour, beside a few words. */
+  .loading { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+  .spinner { flex: none; animation: spin 1s linear infinite; }
 
-  /* An agent's cell: a faint line from its first changeset to its last, and a mark where it has a session. */
-  .cell { --y: 21px; }
-  .job .cell { --y: 15px; }
-  .cell > .up, .cell > .down { position: absolute; left: calc(50% - 1px); width: 2px; background: var(--ac); opacity: 0.35; }
-  .cell > .up { top: 0; height: var(--y); }
-  .cell > .down { top: var(--y); bottom: -1px; }
-  .mark { position: absolute; left: 50%; top: var(--y); transform: translate(-50%, -50%); display: inline-flex; align-items: center; gap: 2px; }
-  .mark .on { width: 12px; height: 12px; border-radius: 50%; background: var(--ac); box-shadow: 0 0 0 3px var(--surface); }
-  .mark .on.goal { width: 14px; height: 14px; border: 3px solid var(--surface); outline: 2px solid var(--ac); box-shadow: none; }
-  .mark .on.away { background: var(--surface); border: 2px solid var(--ac); }
-  .mark .glyph { box-shadow: 0 0 0 3px var(--surface); border-radius: 50%; }
-  .sel .mark .on, .sel .mark .glyph { box-shadow: 0 0 0 3px transparent; }
-  .mark .count { font-size: 10px; line-height: 12px; color: var(--muted); font-weight: 500; }
-
-  /* What each agent is doing. */
-  .agents { margin-top: 16px; display: grid; gap: 2px; }
-  .agents li { display: grid; grid-template-columns: 24px 1fr; gap: 0 10px; padding: 8px 10px; border-radius: 8px; cursor: pointer; }
-  .agents li.sel { background: var(--highlight); }
-  .agents .who { display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
-  .agents .name { font-weight: 500; }
-  .agents .avatar { margin-top: 2px; }
-
-  .pulls { margin: 4px 0 2px; }
-  .pulls li + li { margin-top: 2px; }
-
-  /* A changeset's message board, in place of the grid: its threads, each with its latest message. */
-  .on-board .top, .on-board #prompt { display: none; }
-  .board-head { margin-bottom: 14px; }
-  .board-head .back { display: inline-block; margin-bottom: 10px; }
-  .board-head h1 { margin-bottom: 2px; }
-  .crew { display: inline-flex; margin-left: 4px; vertical-align: -5px; }
-  .crew .avatar + .avatar { margin-left: -4px; }
-  .thread { padding: 14px 0 16px; border-top: 1px solid var(--border); }
-  .thread.sub { margin-top: 6px; padding: 8px 0 2px; border-top: 0; font-size: 14px; line-height: 24px; }
-  .thread-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 10px; }
-  .thread-name { font-weight: 600; overflow-wrap: anywhere; }
-  .msg { display: grid; grid-template-columns: 20px 1fr; gap: 0 10px; }
-  .msg + .msg { margin-top: 14px; }
-  .msg .avatar { margin-top: 1px; }
-  .msg-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 2px; }
-  .msg-text.all { display: block; }
-  .thread .more { display: block; margin: 8px 0 8px 30px; }
-  .avatar.plain { --av-bg: transparent; --av-fg: var(--muted); --av-border: var(--border); }
-  .subs { margin: 10px 0 0 30px; }
-  .subs > div + div { margin-top: 4px; }
+  /* The peek: under its row, one rule above and one below, in one column so a diff has the pane's whole width. */
+  .peek { margin: 2px 0 8px var(--gutter); padding-bottom: 6px; border-top: 1px solid var(--link); border-bottom: 1px solid var(--border); font-size: 12px; }
+  .peek .ph { display: flex; align-items: center; gap: 14px; padding: 8px 0 6px; color: var(--muted); }
+  .peek .ph .x { color: var(--faint); }
+  .peek .pos { color: var(--faint); white-space: nowrap; }
+  .peek .step { color: var(--link); font-size: 14px; padding: 0 2px; }
+  .peek .step:disabled { color: var(--faint); opacity: 1; cursor: default; }
+  .peek .g { display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 3px 0; }
+  .peek .g .tw { width: 10px; flex: none; color: var(--faint); font-size: 9px; }
+  /* Labels and paths wrap rather than cut off, up to three lines. */
+  .peek .g .v, .peek .r .p { overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+  /* A kind of change is heavier than the repositories under it, which sit further in. */
+  .peek .g .v { font-weight: 600; }
+  .peek .n { flex: none; margin-left: auto; padding-left: 8px; color: var(--faint); white-space: nowrap; }
+  .peek .r { display: flex; align-items: baseline; gap: 6px; width: 100%; padding: 3px 4px 3px 30px; }
+  .peek .flat .r { padding-left: 4px; }
+  .peek .r .p { flex: 1; min-width: 0; }
+  .peek .r[aria-expanded="true"] { background: var(--highlight); }
+  .peek .note { padding: 4px 0 2px 30px; color: var(--muted); }
+  .peek .flat .note { padding-left: 4px; }
+  /* The picked repository's diffs, under its row. Long lines scroll sideways within them. */
+  .diffs { margin: 0 0 6px 30px; padding: 2px 0 4px; overflow-x: auto; }
+  .flat .diffs { margin-left: 4px; }
+  .diffs .file { position: sticky; left: 0; padding: 4px 0 4px 8px; font-family: var(--mono); color: var(--muted); }
+  .diffs .l ~ .file { padding-top: 12px; }
+  .diffs .l { display: flex; min-width: max-content; font: 12px/1.65 var(--mono); white-space: pre; }
+  .diffs .l .n { width: 44px; flex: none; margin: 0; padding: 0 6px 0 0; text-align: right; color: var(--faint); font: inherit; user-select: none; }
+  .diffs .l .m { width: 14px; flex: none; opacity: 0.6; user-select: none; }
+  .diffs .l .t { padding-right: 12px; }
+  .diffs .l.del { background: var(--del-bg); color: var(--del-fg); }
+  .diffs .l.add { background: var(--add-bg); color: var(--add-fg); }
+  .diffs .l.gap { color: var(--faint); }
+  .diffs mark { background: var(--hit-bg); color: inherit; border-radius: 2px; }
+  .diffs .note { position: sticky; left: 0; padding: 0 0 4px 64px; }
 </style>
 </head>
 <body>
 <div class="top">
   <h1 id="title">Moderne changeset</h1>
-  <button id="prompt-toggle" type="button" class="link small" aria-expanded="false" hidden>Prompt</button>
+  <span id="open"></span>
 </div>
-<p id="status" class="small muted" role="status">Reading the changeset from Moderne…</p>
-<div id="prompt" class="prompt small secondary" hidden></div>
+<p id="sub" class="sub" role="status"></p>
 <p id="error" class="error" hidden></p>
 <main id="main"></main>
 <script>
 "use strict";
 
-// As Moderne's changeset review polls: every 10 s while an agent runs, else every 30 s.
+// As Moderne's Activity view polls: every 10 s while something runs, else every 30 s. A peek still reading asks sooner.
 const RUNNING_MS = 10_000;
 const IDLE_MS = 30_000;
-const NEWEST_SHOWN = 8; // changesets under this one shown before the older ones fold into one row
-const COLUMN_WIDTH = 52;
-const NAMES_WIDTH = 280; // the room the changeset names keep before agents take columns
+const PEEK_MS = 1_500;
+const DATES = "moderne-canvas-dates"; // the date format picked, kept across panels as moderne-ui keeps it
 
 const $ = (id) => document.getElementById(id);
 let last = null; // the last answer that held data, kept on screen when a read fails
 let reading = false;
 let timer = null;
-const openKeys = new Set(); // what the reader opened, kept open across reads
-let picked = null; // the agent whose column the reader picked
-let unfolded = false; // whether the older changesets are shown
-const pulls = new Map(); // commit job id -> its pull requests, read when asked
-let viewing = null; // the changeset whose message board fills the page: { id, name, ordinal }
-let scrollBack = 0; // where the grid was scrolled when a board opened
-const boards = new Map(); // changeset id -> its board as last read
+let opened = null; // the open row: { key, id, updated, view, expanded, picked: { repository, group } }
+const files = new Map(); // "<changeset> <repository key>" -> its files as read, or a Promise of them
+let dates = ["relative", "local", "utc"].includes(localStorage.getItem(DATES)) ? localStorage.getItem(DATES) : "relative";
+let reveal = null; // the repository the stepper moved to, brought into view after the next render
 
 // Builds an element from text only, never from HTML, since everything shown comes from Moderne.
 function h(tag, attrs, ...children) {
@@ -279,689 +206,492 @@ function h(tag, attrs, ...children) {
   return el;
 }
 
-function toggle(key) {
-  if (openKeys.has(key)) openKeys.delete(key);
-  else openKeys.add(key);
-  render();
+const SVG = "http://www.w3.org/2000/svg";
+function svg(tag, attrs, ...children) {
+  const el = document.createElementNS(SVG, tag);
+  for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
+  el.append(...children);
+  return el;
 }
 
-function link(href, text) {
-  return /^https?:\/\//.test(href || "") ? h("a", { href, target: "_blank", rel: "noopener noreferrer" }, text) : text;
+// ModLoadingSpinner from Moderne's design system: a faint ring and a quarter of it turning, 14 px beside small text and
+// 16 px beside body text, with the words that say what is being read.
+function loading(text, size = 14) {
+  return h("span", { class: "loading", role: "status" },
+    svg("svg", { class: "spinner", width: String(size), height: String(size), viewBox: "0 0 24 24", fill: "none", "aria-hidden": "true" },
+      svg("circle", { cx: "12", cy: "12", r: "10", stroke: "currentColor", "stroke-width": "2.1", opacity: "0.2" }),
+      svg("path", { d: "M12 2C6.477 2 2 6.477 2 12", stroke: "currentColor", "stroke-width": "2.1", "stroke-linecap": "round" })),
+    text);
 }
 
 function plural(n, word, words) {
   return `${n.toLocaleString()} ${n === 1 ? word : words || word + "s"}`;
 }
 
-function ago(iso) {
-  if (!iso) return null;
+// --- dates, relative until the reader clicks one, as moderne-ui's DateTime does --------------------
+
+function relative(iso) {
   const seconds = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
-  if (seconds < 10) return "just now";
-  if (seconds < 60) return `${Math.round(seconds)} s ago`;
-  if (seconds < 3600) return `${Math.round(seconds / 60)} min ago`;
-  if (seconds < 86400 * 2) return `${Math.round(seconds / 3600)} h ago`;
-  return `${Math.round(seconds / 86400)} days ago`;
+  if (seconds < 45) return "just now";
+  if (seconds < 90) return "a minute ago";
+  if (seconds < 2700) return `${Math.round(seconds / 60)} minutes ago`;
+  if (seconds < 5400) return "an hour ago";
+  if (seconds < 86400) return `${Math.round(seconds / 3600)} hours ago`;
+  if (seconds < 172800) return "a day ago";
+  if (seconds < 2592000) return `${Math.round(seconds / 86400)} days ago`;
+  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
-function time(iso, text) {
-  return iso ? h("time", { datetime: iso, title: new Date(iso).toLocaleString() }, text || ago(iso)) : null;
+function dateText(iso) {
+  const d = new Date(iso);
+  const pad = (n) => String(n).padStart(2, "0");
+  if (dates === "local") return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  if (dates === "utc") return `${d.toISOString().slice(0, 16).replace("T", " ")} UTC`;
+  return relative(iso);
 }
 
-// ISO-8601 durations, as Moderne gives time savings: PT118H28M reads 118 h 28 min.
-function duration(iso) {
-  const m = /^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:[\d.]+S)?)?$/.exec(iso || "");
-  if (!m) return null;
-  const hours = Number(m[1] || 0) * 24 + Number(m[2] || 0);
-  const minutes = Number(m[3] || 0);
-  if (!hours && !minutes) return null;
-  return [hours && `${hours.toLocaleString()} h`, minutes && `${minutes} min`].filter(Boolean).join(" ");
+function time(iso, cls) {
+  if (!iso) return null;
+  return h("time", { datetime: iso, class: cls, title: new Date(iso).toLocaleString(), onclick: nextDates }, dateText(iso));
 }
 
-function elapsed(from) {
-  const minutes = Math.round((Date.now() - Date.parse(from)) / 60000);
-  if (!(minutes >= 0)) return null;
-  return minutes < 60 ? `${minutes} min` : minutes < 2880 ? `${Math.round(minutes / 60)} h` : `${Math.round(minutes / 1440)} days`;
+function nextDates() {
+  dates = { relative: "local", local: "utc", utc: "relative" }[dates];
+  localStorage.setItem(DATES, dates);
+  render();
 }
 
-// Parts separated by middle dots. An array is one part, such as ["created ", a time].
-function joined(...parts) {
-  const shown = parts.filter((p) => p !== null && p !== undefined && p !== false && p !== "");
-  return shown.flatMap((p, i) => (i ? [" · ", p] : [p]));
+// --- links to Moderne ------------------------------------------------------------------------------
+
+// The Moderne mark, as moderne-ui draws it.
+const MODERNE_MARK = "M20.472 3.035a.45.45 0 0 0-.49.097l-7.723 7.724c-.508-4.414-4.263-7.855-8.811-7.855a.45.45 0 0 0-.45.448v16.852c0 .008.004.014.004.022q.002.031.01.064.005.035.016.066l.005.02c.005.013.015.023.021.035l.036.06a.4.4 0 0 0 .043.047.4.4 0 0 0 .048.044l.059.035q.016.012.036.022l.016.003q.074.029.156.031h16.851a.45.45 0 0 0 .45-.449V3.45a.45.45 0 0 0-.278-.414Zm-.621 1.497v6.894h-6.895zm0 11.108h-7.53v-3.317h7.53zM3.896 19.218v-6.894h6.895l-3.447 3.447zm0-15.308a7.99 7.99 0 0 1 7.516 7.516H3.896zm4.082 12.496 3.447-3.447v6.894H4.53zm4.344.13h7.53v3.317h-7.53z";
+
+function resultsUrl(organization, id, repository) {
+  if (!last?.web || !organization) return null;
+  return `${last.web}/results/${encodeURIComponent(organization)}/${id}${repository ? `?repo=${encodeURIComponent(repository)}` : ""}`;
 }
 
-// --- states and glyphs, as moderne-ui's Activity list has them ---------------------------------
-
-const RUN_STATE = { Queued: "QUEUED", Syncing: "SYNCING", Running: "RUNNING", Finished: "FINISHED", Canceled: "CANCELED", Error: "ERROR" };
-const STATE_WORD = {
-  QUEUED: "Queued", SYNCING: "Syncing", RUNNING: "Running", FINISHED: "Finished", CANCELED: "Canceled", ERROR: "Error",
-};
-const JOB_WORD = { FINISHED: "Completed", PARTIALLY_FAILED: "Completed", NO_CHANGES: "No changes", ERROR: "Failed" };
-
-// A revision landed and has nothing in progress, so it has no state.
-function changesetState(node) {
-  if (node.__typename.startsWith("OrganizationRecipeRun")) return RUN_STATE[node.__typename.slice("OrganizationRecipeRun".length)];
-  if (node.__typename === "OrganizationSearch") return node.error ? "ERROR" : node.searchFinishedAt ? "FINISHED" : "RUNNING";
-  return undefined;
+function moderneLink(href, title) {
+  if (!/^https?:\/\//.test(href || "")) return null;
+  return h("a", { class: "mod", href, target: "_blank", rel: "noopener noreferrer", title, "aria-label": title },
+    svg("svg", { viewBox: "3 3 18 18", "aria-hidden": "true" }, svg("path", { fill: "currentColor", d: MODERNE_MARK })), "Open in Moderne");
 }
 
-function typeWord(node) {
-  if (node.__typename.startsWith("OrganizationRecipeRun")) return "Recipe run";
-  return node.__typename === "OrganizationSearch" ? "Search" : "Revision";
-}
+// --- states ------------------------------------------------------------------------------------------
 
-const SVG = "http://www.w3.org/2000/svg";
 const GLYPH = {
   FINISHED: ["--success-solid", "M4.6 8.3 7 10.6 11.4 5.7"],
-  NO_CHANGES: ["--neutral-solid", "M5 8h6"],
+  NOTHING: ["--neutral-solid", "M4.6 8.3 7 10.6 11.4 5.7"],
   CANCELED: ["--canceled-solid", "M5.6 10.4 10.4 5.6"],
-  PARTIALLY_FAILED: ["--warning-solid", "M8 4.6v4.2M8 11.2v.1"],
   ERROR: ["--error-solid", "M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8"],
 };
+const STATE_WORD = { QUEUED: "Queued", RUNNING: "Running", FINISHED: "Finished", NOTHING: "Found nothing", CANCELED: "Canceled", ERROR: "Error" };
 
-function glyph(state, word) {
-  if (state === "RUNNING" || state === "SYNCING") return h("span", { class: "glyph running", role: "img", "aria-label": word, title: word });
+function glyph(state) {
+  const word = STATE_WORD[state] || "";
+  if (state === "RUNNING") return h("span", { class: "glyph running", role: "img", "aria-label": word, title: word });
   if (state === "QUEUED") return h("span", { class: "glyph queued", role: "img", "aria-label": word, title: word });
-  const known = GLYPH[state];
-  if (!known) return h("span", { class: "glyph none", "aria-hidden": "true" });
-  const svg = (tag, attrs) => {
-    const el = document.createElementNS(SVG, tag);
-    for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
-    return el;
-  };
-  const title = svg("title", {});
-  title.textContent = word;
+  const [colour, d] = GLYPH[state] || GLYPH.FINISHED;
   const circle = svg("circle", { cx: "8", cy: "8", r: "8" });
-  circle.style.fill = `var(${known[0]})`;
-  const mark = svg("path", { d: known[1], fill: "none", stroke: "#ffffff", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round" });
-  const el = svg("svg", { viewBox: "0 0 16 16", class: "glyph", role: "img", "aria-label": word });
-  el.append(title, circle, mark);
+  circle.style.fill = `var(${colour})`;
+  const el = svg("svg", { viewBox: "0 0 16 16", class: "glyph", role: "img", "aria-label": word },
+    svg("title", {}, word), circle,
+    svg("path", { d, fill: "none", stroke: "#ffffff", "stroke-width": "1.8", "stroke-linecap": "round", "stroke-linejoin": "round" }));
   return el;
 }
 
-// --- agents -------------------------------------------------------------------------------------
+const isSearch = (node) => node.__typename === "OrganizationSearch";
 
-// A session `<agent> attach` opened is someone watching from Copilot, not one of the team.
-const watches = (session) => /\battach$/.test(session?.tool || "");
-const chats = (session) => /\bchat$/.test(session?.tool || "");
-const isLive = (session) => session.status === "RUNNING" || session.status === "AWAY";
-const newest = (sessions) => sessions.slice().sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt))[0];
-const toolWord = (tool) => (tool || "agent").trim().split(/\s+/)[0];
-
-function person(user) {
-  return user?.username || user?.email || "Someone";
+// How many repositories it changed or found something in, or null while it can't say.
+function found(node) {
+  if (isSearch(node)) return node.found?.count ?? null;
+  return (node.totals || node.runningTotals)?.repositoriesWithResults ?? null;
 }
 
-// The design system's initials palette, without its purples, which mean "running" here.
-const PALETTE = [7, 2, 3, 6, 4];
-function colourOf(key) {
-  let hash = 5381;
-  for (const c of key) hash = ((hash << 5) + hash + c.codePointAt(0)) | 0;
-  return PALETTE[Math.abs(hash) % PALETTE.length];
+function stateOf(node) {
+  if (isSearch(node)) return node.error ? "ERROR" : !node.searchFinishedAt ? "RUNNING" : found(node) ? "FINISHED" : "NOTHING";
+  const kind = node.__typename.slice("OrganizationRecipeRun".length);
+  if (kind === "Finished") return found(node) ? "FINISHED" : "NOTHING";
+  return { Queued: "QUEUED", Syncing: "RUNNING", Running: "RUNNING", Canceled: "CANCELED", Error: "ERROR" }[kind] || "FINISHED";
 }
 
-function avatar(text, colour, big) {
-  const style = colour ? `--av-bg: var(--av${colour}-bg); --av-fg: var(--av${colour}-fg); --av-border: var(--av${colour}-border)` : null;
-  return h("span", { class: `avatar${big ? " big" : ""}${colour ? "" : " person"}`, style, "aria-hidden": "true" }, text);
+const running = (node) => ["QUEUED", "RUNNING"].includes(stateOf(node));
+
+// Names are Markdown, as moderne-ui renders them. Only `code` is kept.
+function nameOf(node) {
+  return isSearch(node) ? node.name : String(node.name).split("`").map((part, i) => (i % 2 ? h("code", null, part) : part));
 }
 
-function initialsOf(agent) {
-  if (agent.name) return [...agent.name.trim()][0]?.toUpperCase() || "?";
-  const word = toolWord(agent.tool);
-  return { codex: "cx", copilot: "cp", claude: "cl" }[word] || word.slice(0, 2);
-}
+// --- rows ----------------------------------------------------------------------------------------------
 
-function personInitials(user) {
-  const name = (user?.username || "").trim();
-  if (name.includes(" ")) return name.split(/\s+/).slice(0, 2).map((w) => [...w][0]).join("").toUpperCase();
-  return ([...(name || user?.email || "?")][0] || "?").toUpperCase();
-}
-
-// Every session on this changeset and the ones under it, the team's grouped into agents: one per
-// signed name, since an agent signs the same name on each changeset it joins, and one per session
-// that signed none.
-function teamOf(root, children) {
-  const sessions = [
-    ...(root.review?.agents || []).map((s) => ({ ...s, on: root.id, onRoot: true })),
-    ...children.flatMap(({ node }) => (node.review?.agents || []).map((s) => ({ ...s, on: node.id, onRoot: false }))),
-  ];
-  const byKey = new Map();
-  for (const s of sessions.filter((s) => !watches(s))) {
-    const key = s.name ? `name ${s.name}` : `session ${s.id}`;
-    if (!byKey.has(key)) byKey.set(key, { key, name: s.name, sessions: [] });
-    byKey.get(key).sessions.push(s);
+// The changesets under this one as rows, newest first. Reruns of one recipe, or one search saved again, share a row,
+// which shows the newest.
+function rowsOf(children) {
+  const rows = new Map();
+  for (const { organization, node } of children) {
+    const key = `${isSearch(node) ? "search" : "run"} ${node.name}`;
+    if (!rows.has(key)) rows.set(key, { key, node, organization: organization?.id, runs: 0 });
+    rows.get(key).runs++;
   }
-  const agents = [...byKey.values()].map(describe)
-    .sort((a, b) => b.goal - a.goal || Date.parse(a.startedAt) - Date.parse(b.startedAt));
-  // Colours go in the order agents joined, so two agents share one only past the palette's length,
-  // and an agent keeps its colour as others join after it.
-  agents.forEach((a, i) => (a.colour = PALETTE[i % PALETTE.length]));
-  label(agents);
-  return { agents, watchers: sessions.filter(watches) };
+  return [...rows.values()].sort((a, b) => Date.parse(b.node.createdAt) - Date.parse(a.node.createdAt));
 }
 
-// An agent is as its running session says, else its away one, else its newest.
-function describe(agent) {
-  const now = newest(agent.sessions.filter((s) => s.status === "RUNNING"))
-    || newest(agent.sessions.filter((s) => s.status === "AWAY")) || newest(agent.sessions);
-  return {
-    ...agent, now,
-    goal: agent.sessions.some((s) => s.onRoot && chats(s)),
-    tool: now.tool, status: now.status,
-    startedAt: agent.sessions.map((s) => s.startedAt).sort()[0],
-  };
-}
-
-// An agent that signed no name goes by what it is: the goal, or the tool it runs in, numbered
-// when several are alike.
-function label(agents) {
-  const base = (a) => a.name || (a.goal ? "Goal" : toolWord(a.tool));
-  const total = new Map();
-  agents.forEach((a) => total.set(base(a), (total.get(base(a)) || 0) + 1));
-  const seen = new Map();
-  for (const a of agents) {
-    const b = base(a);
-    if (a.name || total.get(b) === 1) a.label = b;
-    else {
-      seen.set(b, (seen.get(b) || 0) + 1);
-      a.label = `${b} ${seen.get(b)}`;
-    }
-  }
-}
-
-const AGENT_STATE = {
-  STARTING: ["Starting", "working"], IDLE: ["Idle", "idle"], WORKING: ["Working", "working"],
-  STALLED: ["Stalled", "stalled"], STOPPING: ["Stopping", "idle"],
-};
-const AGENT_STATUS = {
-  RUNNING: ["Running", "working"], AWAY: ["Away", "away"], SUCCEEDED: ["Succeeded", "succeeded"],
-  FAILED: ["Failed", "failed"], CANCELED: ["Canceled", "canceled"],
-};
-
-// A status this page does not know reads as Moderne names it, in the neutral colour.
-function stateOf(agent) {
-  if (agent.status === "RUNNING" && Object.hasOwn(AGENT_STATE, agent.now.heartbeat?.state || "")) return AGENT_STATE[agent.now.heartbeat.state];
-  if (Object.hasOwn(AGENT_STATUS, agent.status || "")) return AGENT_STATUS[agent.status];
-  const word = typeof agent.status === "string" && agent.status ? agent.status.charAt(0) + agent.status.slice(1).toLowerCase().replaceAll("_", " ") : "Unknown";
-  return [word, "neutral"];
-}
-
-// --- rows ---------------------------------------------------------------------------------------
-
-function commitState(commit) {
-  const kind = commit.__typename.slice("OrganizationCommit".length);
-  if (kind === "Queued") return "QUEUED";
-  if (kind === "Running") return "RUNNING";
-  if (kind === "Canceled") return "CANCELED";
-  const tally = commit.tally || {};
-  if (!tally.failedCount && kind === "Finished") {
-    return tally.count > 0 && tally.noChangesCount === tally.count ? "NO_CHANGES" : "FINISHED";
-  }
-  return (tally.succeededCount || 0) + (tally.noChangesCount || 0) > 0 ? "PARTIALLY_FAILED" : "ERROR";
-}
-
-function commitStatus(commit, state) {
-  const tally = commit.tally || {};
-  if ((state === "FINISHED" || state === "PARTIALLY_FAILED") && tally.count > 0) {
-    return `Completed ${(tally.succeededCount || 0) + (tally.noChangesCount || 0)} / ${tally.count}`;
-  }
-  return JOB_WORD[state] || STATE_WORD[state];
-}
-
-// The rows under a changeset: its commit jobs. Its data tables and visualizations are counted on
-// its own line instead.
-function jobRows(node) {
-  return (node.commits?.edges || []).map(({ node: commit }) => {
-    const state = commitState(commit);
-    return {
-      type: "job", key: commit.id, state, status: commitStatus(commit, state), name: commit.message || "Commit job",
-      commit, changesetId: node.id,
-    };
-  });
-}
-
-const resultsOf = (commit) => (commit.results?.edges || []).map((e) => e.node);
-const isPullRequest = (result) => result.__typename.includes("PullRequest");
-
-// A changeset's data tables and visualizations, as a count on its line that names them on hover.
-function tablesOf(node) {
-  const visualizations = (node.visualizations?.edges || []).map((e) => e.node)
-    .filter((v) => v.__typename !== "VisualizationAvailable")
-    .map((v) => ({ name: v.descriptor?.displayName || "Visualization",
-      state: { VisualizationProcessing: "RUNNING", VisualizationFinished: "FINISHED", VisualizationError: "ERROR" }[v.__typename] }));
-  const exports = (node.exports?.edges || []).map((e) => e.node).filter((t) => t.id)
-    .map((t) => ({ name: t.instanceName || t.dataTable?.name?.split(".").at(-1) || "Data table",
-      state: { DataTableQueued: "QUEUED", DataTableProcessing: "RUNNING", DataTableFinished: "FINISHED" }[t.__typename] }));
-  const all = [...exports, ...visualizations];
-  if (!all.length) return null;
-  const going = all.filter((t) => t.state === "RUNNING" || t.state === "QUEUED").length;
-  const failed = all.filter((t) => t.state === "ERROR").length;
-  const words = [exports.length ? plural(exports.length, "data table") : null, visualizations.length ? plural(visualizations.length, "visualization") : null]
-    .filter(Boolean).join(" and ");
-  return h("span", { title: [...new Set(all.map((t) => t.name))].join("\n") },
-    words, going ? `, ${going} running` : failed ? `, ${failed} failed` : "");
-}
-
-const foldable = (children) => children.length > NEWEST_SHOWN + 2;
-
-// The changeset, its jobs, then the changesets under it, newest first, each with its jobs. Past the
-// newest few, the older ones fold into one row. So do those the read did not reach.
-function rowsOf(root, children, count) {
-  const rows = [{ type: "root", key: root.id, node: root }, ...jobRows(root)];
-  const folds = !unfolded && foldable(children);
-  const shown = folds ? children.slice(0, NEWEST_SHOWN) : children;
-  for (const { node } of shown) {
-    rows.push({ type: "changeset", key: node.id, node }, ...jobRows(node));
-  }
-  const older = folds ? children.slice(NEWEST_SHOWN).map((e) => e.node) : [];
-  const unread = Math.max(0, (count || 0) - children.length);
-  if (older.length || unread) rows.push({ type: "folded", key: "older", nodes: older, ids: new Set(older.map((n) => n.id)), unread });
-  return rows;
-}
-
-// Runs of the same recipe can't be told apart by name, so they are numbered, oldest first. Only when
-// the read reached every changeset under this one, or the numbers would be wrong.
-function ordinalsOf(children, complete) {
-  const ordinals = new Map();
-  if (!complete) return ordinals;
-  const byName = new Map();
-  for (const { node } of [...children].reverse()) byName.set(node.name, [...(byName.get(node.name) || []), node.id]);
-  for (const ids of byName.values()) if (ids.length > 1) ids.forEach((id, i) => ordinals.set(id, i + 1));
-  return ordinals;
-}
-
-function sessionsIn(agent, row) {
-  if (row.type === "folded") return agent.sessions.filter((s) => row.ids.has(s.on));
-  if (row.type === "job") return [];
-  return agent.sessions.filter((s) => s.on === row.key);
-}
-
-const AGENT_GLYPH = { SUCCEEDED: "FINISHED", CANCELED: "CANCELED", FAILED: "ERROR" };
-
-// The mark an agent's sessions make on one row: a dot while one runs, a ring while one is away, else
-// how the newest ended.
-function markOf(agent, sessions, row) {
-  if (!sessions.length) return null;
-  const count = sessions.length > 1 ? h("span", { class: "count" }, `×${sessions.length}`) : null;
-  const where = row.type === "folded" ? "older changesets" : "this changeset";
-  const running = sessions.some((s) => s.status === "RUNNING");
-  const away = !running && sessions.some((s) => s.status === "AWAY");
-  if (running || away) {
-    const word = `${agent.label} ${running ? "is on" : "is away from"} ${where}`;
-    return h("span", { class: "mark", title: word, role: "img", "aria-label": word },
-      h("span", { class: `on${running && agent.goal && row.type === "root" ? " goal" : ""}${away ? " away" : ""}` }), count);
-  }
-  const { status } = newest(sessions);
-  const [word] = AGENT_STATUS[status] || [status];
-  return h("span", { class: "mark" }, glyph(AGENT_GLYPH[status] || "NO_CHANGES", `${agent.label}: ${String(word).toLowerCase()} on ${where}`), count);
-}
-
-// --- the grid -----------------------------------------------------------------------------------
-
-function pick(key) {
-  picked = picked === key ? null : key;
-  render();
-}
-
-function nameOf(row, ordinals) {
-  const n = ordinals.get(row.key);
-  // Names are Markdown, as moderne-ui renders them. Only `code` is kept.
-  const name = row.node.__typename === "OrganizationSearch" ? row.node.name
-    : String(row.node.name).split("`").map((part, i) => (i % 2 ? h("code", null, part) : part));
-  return [name, n ? [" ", h("span", { class: "ordinal" }, `#${n}`)] : null];
-}
-
-function saved(node) {
-  const text = duration((node.totals || node.runningTotals)?.timeSavings);
-  return text && `${text} saved`;
-}
-
-// A row says only what its glyph, its place and the columns beside it don't: the name, when it
-// started, and the time it saved.
-function leftOf(row, ctx) {
-  if (row.type === "root") {
-    const node = row.node;
-    const under = Math.max(ctx.count, node.childCount || 0);
-    const line = joined(saved(node), tablesOf(node), messagesLink(node, { name: node.name }));
-    return h("div", null,
-      h("div", { class: "title" }, h("span", { class: "kind project", style: "--c: var(--lane-project)" }),
-        h("span", { class: "name grow" }, under ? "The project itself" : "This changeset")),
-      line.length ? h("div", { class: "sub-line small muted" }, line) : null,
-      node.error ? h("div", { class: "sub-line small bad" }, node.error) : null);
-  }
-  if (row.type === "changeset") {
-    const node = row.node;
-    const state = changesetState(node);
-    return h("div", null,
-      h("div", { class: "title", title: typeWord(node) },
-        glyph(state, state && STATE_WORD[state]), h("span", { class: "name grow" }, nameOf(row, ctx.ordinals))),
-      h("div", { class: "sub-line small muted" }, joined(time(node.createdAt), saved(node), tablesOf(node),
-        messagesLink(node, { name: node.name, ordinal: ctx.ordinals.get(node.id) }))),
-      node.error ? h("div", { class: "sub-line small bad" }, node.error) : null);
-  }
-  if (row.type === "job") {
-    const results = resultsOf(row.commit);
-    const made = Math.max(results.length, row.commit.tally?.succeededCount || 0);
-    const what = results.some(isPullRequest) ? ["pull request", "pull requests"] : ["branch", "branches"];
-    const key = `pulls ${row.key}`;
-    const extra = joined(
-      row.state !== "FINISHED" && row.status ? row.status.toLowerCase() : null,
-      results.length ? h("button", { type: "button", class: "link", "aria-expanded": openKeys.has(key) ? "true" : "false", onclick: () => toggle(key) },
-        openKeys.has(key) ? `Hide ${what[1]}` : plural(made, ...what)) : null);
-    return h("div", null,
-      h("div", { class: "title small", title: "Commit job" },
-        h("span", { class: "kind", style: "--c: var(--lane-commit-job)" }),
-        h("span", { class: "grow" }, h("span", { class: "secondary", style: "font-weight: 500" }, row.name),
-          extra.length ? ["  ", h("span", { class: "muted" }, extra)] : null)),
-      openKeys.has(key) ? pullRequestsOf(row) : null,
-      row.commit.errorMessage ? h("div", { class: "small bad" }, row.commit.errorMessage) : null);
-  }
-  const older = row.nodes.length + row.unread;
-  return h("div", null,
-    h("div", { class: "title" }, h("span", { class: "kind folded" }),
-      row.nodes.length
-        ? h("button", { type: "button", class: "name grow secondary", style: "text-align: left", "aria-expanded": "false",
-          title: row.unread ? `The newest ${ctx.read} were read` : null, onclick: () => { unfolded = true; render(); } }, plural(older, "older changeset"))
-        : h("span", { class: "name grow secondary", title: `The newest ${ctx.read} were read` }, plural(older, "older changeset"))));
-}
-
-// The marks say how an agent is doing, so its head names it and leaves the rest to the tooltip.
-function columnHead(agent) {
-  const [state] = stateOf(agent);
-  const host = agent.now.heartbeat?.host;
-  const tip = [`${agent.label}${agent.goal && agent.name ? ", the goal" : ""}: ${state.toLowerCase()}`, host ? `${agent.tool} on ${host}` : agent.tool].join("\n");
-  return h("div", { role: "columnheader", class: picked === agent.key ? "sel" : "" },
-    h("button", { type: "button", class: "agent-head", "aria-pressed": picked === agent.key ? "true" : "false", title: tip, onclick: () => pick(agent.key) },
-      avatar(initialsOf(agent), agent.colour, true),
-      h("span", { class: "who" }, agent.label)));
-}
-
-// Agents past what the panel's width holds share one column, the finished ones first.
-function columnsOf(agents) {
-  const room = Math.max(1, Math.floor((($("main").clientWidth || 600) - NAMES_WIDTH) / COLUMN_WIDTH));
-  if (agents.length <= room) return { columns: agents, more: [] };
-  const keep = new Set([...agents.filter((a) => a.goal), ...agents.filter((a) => !a.goal && isLive(a)), ...agents.filter((a) => !a.goal && !isLive(a))]
-    .slice(0, Math.max(1, room - 1)).map((a) => a.key));
-  return { columns: agents.filter((a) => keep.has(a.key)), more: agents.filter((a) => !keep.has(a.key)) };
-}
-
-function gridOf(rows, ctx) {
-  const { columns, more } = columnsOf(ctx.agents);
-  const spans = new Map(columns.map((a) => {
-    const at = rows.map((row, i) => (sessionsIn(a, row).length ? i : -1)).filter((i) => i >= 0);
-    return [a.key, [Math.min(...at), Math.max(...at)]];
-  }));
-  const rest = { key: "more", label: `${more.length} more`, colour: null, sessions: more.flatMap((a) => a.sessions) };
-  const head = h("div", { class: "r head", role: "row" },
-    h("div", { role: "columnheader", class: "label" }, h("span", { class: "sr-only" }, "Changesets, newest first")),
-    columns.map(columnHead),
-    more.length ? h("div", { role: "columnheader", class: "agent-head", title: more.map((a) => a.label).join("\n") },
-      h("span", { class: "avatar big person", style: "--user-bg: var(--border); --user-fg: var(--text)" }, `+${more.length}`),
-      h("span", { class: "who" }, "more")) : null);
-  const body = rows.map((row, i) => h("div", { class: `r${row.type === "job" ? " job" : ""}`, role: "row" },
-    h("div", { role: "cell", class: "left" }, leftOf(row, ctx)),
-    columns.map((a) => {
-      const [first, lastAt] = spans.get(a.key);
-      return h("div", { role: "cell", class: `cell${picked === a.key ? " sel" : ""}`, style: `--ac: var(--av${a.colour}-fg)` },
-        i > first && i <= lastAt ? h("span", { class: "up" }) : null,
-        i >= first && i < lastAt ? h("span", { class: "down" }) : null,
-        markOf(a, sessionsIn(a, row), row));
-    }),
-    more.length ? h("div", { role: "cell", class: "cell", style: "--ac: var(--muted)" }, markOf(rest, sessionsIn(rest, row), row)) : null));
-  const across = columns.length + (more.length ? 1 : 0);
-  const grid = h("div", { class: "grid", role: "table", "aria-label": "Changesets and the agents on them",
-    style: `grid-template-columns: minmax(0, 1fr)${across ? ` repeat(${across}, ${COLUMN_WIDTH}px)` : ""}` }, head, body);
-  return [
-    grid,
-    unfolded && foldable(ctx.children)
-      ? h("p", { class: "small" }, h("button", { type: "button", class: "link", onclick: () => { unfolded = false; render(); } }, "Fold the older changesets")) : null,
-  ];
-}
-
-// What each agent still at work is doing now. A finished one's column says how it ended.
-function agentList(ctx) {
-  const live = ctx.agents.filter(isLive);
-  if (!live.length) return null;
-  return h("ul", { class: "agents", "aria-label": "Agents at work" }, live.map((a) => {
-    const [word, tone] = stateOf(a);
-    const beat = a.now.heartbeat;
-    const doing = a.status === "RUNNING" ? beat?.currentOperation : null;
-    return h("li", { class: picked === a.key ? "sel" : "", onclick: () => pick(a.key) },
-      avatar(initialsOf(a), a.colour, true),
-      h("div", { class: "grow" },
-        h("div", { class: "who" }, h("span", { class: "name" }, a.label), h("span", { class: `state ${tone}` }, word),
-          doing ? h("span", { class: "secondary" }, h("code", null, doing.command || doing.name), doing.startedAt ? ` · ${elapsed(doing.startedAt)}` : null)
-            : a.status === "AWAY" ? h("span", { class: "small muted" }, "last heard ", time(a.now.seenAt)) : null),
-        a.status === "RUNNING" && beat?.stateDetail ? h("div", { class: "small muted" }, beat.stateDetail) : null));
-  }));
-}
-
-// The Copilot sessions attached to the changeset: this one, and anyone else's who can steer it too.
-function watchingOf(ctx) {
-  const live = ctx.watchers.filter(isLive)
-    .sort((a, b) => (b.id === ctx.self) - (a.id === ctx.self));
-  if (!live.length) return null;
-  return h("p", { class: "watching small muted" }, h("span", null, "Watching"),
-    live.map((w) => {
-      const you = w.id === ctx.self;
-      return h("span", { class: "watcher", title: [w.tool, w.heartbeat?.host].filter(Boolean).join(" on ") || null },
-        avatar(personInitials(w.user), you ? null : colourOf(`person ${person(w.user)}`)),
-        h("span", { class: you ? "secondary" : null }, you ? "you" : person(w.user)),
-        w.status === "AWAY" ? h("span", { class: "away" }, ", away") : null);
-    }));
-}
-
-// --- message boards, read when opened -----------------------------------------------------------
-
-// "N messages" on a row whose changeset's board has any. It opens the board in place of the grid,
-// headed with the { name, ordinal } given.
-function messagesLink(node, heading) {
-  const n = node.review?.messageBoard?.messages?.count || 0;
-  return n ? h("button", { type: "button", class: "link", onclick: () => openBoard({ id: node.id, ...heading }) }, plural(n, "message")) : null;
-}
-
-function openBoard(board) {
-  scrollBack = window.scrollY;
-  viewing = board;
-  history.pushState({ board: board.id }, "");
-  readBoard(board.id);
-  render();
-  window.scrollTo(0, 0);
-}
-
-// The way back is the history entry the board opened with, so a back gesture or Esc works as well.
-function closeBoard() {
-  if (!viewing) return;
-  viewing = null;
-  render();
-  window.scrollTo(0, scrollBack);
-}
-
-window.addEventListener("popstate", closeBoard);
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && viewing) history.back();
-});
-
-async function readBoard(id) {
-  const had = boards.get(id);
-  const answer = await fetchJson(`board?changeset=${encodeURIComponent(id)}`);
-  const review = answer.data?.organization?.changesets?.edges?.[0]?.node?.review;
-  boards.set(id, review?.messageBoard ? { review, error: answer.error }
-    : { ...had, error: answer.error || "Moderne has no board for this changeset that you can see." });
-  if (viewing?.id === id) render();
-}
-
-const when = (iso) => new Date(iso).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-
-// Who posted a message, in the colour of their column. A writer the grid doesn't know is drawn plain.
-function writerOf(message, ctx) {
-  const a = message.agent;
-  if (!a) return { label: "Unattributed", initials: "–" };
-  const agent = ctx.agents.find((x) => (a.name ? x.name === a.name : x.sessions.some((s) => s.id === a.id)));
-  if (agent) return { label: agent.label, initials: initialsOf(agent), colour: agent.colour };
-  return { label: a.name || toolWord(a.tool), initials: initialsOf({ name: a.name, tool: a.tool }) };
-}
-
-function writersOf(messages, ctx) {
-  return [...new Map(messages.map((m) => writerOf(m, ctx)).map((w) => [w.label, w])).values()];
-}
-
-function writerAvatar(writer) {
-  const el = avatar(writer.initials, writer.colour);
-  if (!writer.colour) el.classList.replace("person", "plain");
-  el.title = writer.label;
-  return el;
-}
-
-// A topic is a folder on the board, and a folder inside it a thread under that thread. Threads come
-// most recently active first.
-function threadsOf(messages) {
-  const top = new Map();
-  for (const m of messages) {
-    const [root, ...rest] = m.topic.split("/");
-    if (!top.has(root)) top.set(root, { topic: root, label: root, messages: [], subs: new Map() });
-    const thread = top.get(root);
-    if (!rest.length) {
-      thread.messages.push(m);
-      continue;
-    }
-    if (!thread.subs.has(m.topic)) {
-      thread.subs.set(m.topic, { topic: m.topic, label: rest.join("/").replace(/^\d{8}T\d{6}Z-/, ""), messages: [], subs: new Map() });
-    }
-    thread.subs.get(m.topic).messages.push(m);
-  }
-  const latest = (t) => Math.max(...[...t.messages, ...[...t.subs.values()].flatMap((s) => s.messages)].map((m) => Date.parse(m.postedAt)));
-  const ordered = (list) => list.map((t) => ({ ...t, latest: latest(t), subs: ordered([...t.subs.values()]) }))
-    .sort((a, b) => b.latest - a.latest);
-  return ordered([...top.values()]);
-}
-
-function messageItem(m, ctx) {
-  const writer = writerOf(m, ctx);
-  const key = `message ${m.id}`;
-  const all = openKeys.has(key);
-  const long = m.message.length > 320 || m.message.split("\n").length > 4;
-  return h("li", { class: "msg" }, writerAvatar(writer),
+function rowItem(row) {
+  const { node } = row;
+  const state = stateOf(node);
+  const n = found(node);
+  const peekable = !!n;
+  const open = opened?.key === row.key;
+  const second = isSearch(node)
+    ? [h("code", null, node.query), n ? ` · ${plural(n, "repository", "repositories")}` : null]
+    : n ? plural(n, "repository", "repositories") : state === "NOTHING" ? "Found nothing" : null;
+  const problem = node.errorMessage || node.error;
+  return h("div", { class: `item${isSearch(node) ? " search" : ""}${state === "NOTHING" ? " dim" : ""}` },
+    h("span", { class: "dot", "aria-hidden": "true" }),
+    glyph(state),
     h("div", { class: "grow" },
-      h("div", { class: "small muted" }, joined(h("span", { class: "secondary", style: "font-weight: 500" }, writer.label), time(m.postedAt, when(m.postedAt)))),
-      h("div", { class: `msg-text${all ? " all" : ""}` }, m.message),
-      long ? h("button", { type: "button", class: "link small", onclick: () => toggle(key) }, all ? "Show less" : "Show all") : null));
+      h("div", { class: "l1" },
+        peekable
+          ? h("button", { type: "button", class: "name", "aria-expanded": open ? "true" : "false", onclick: () => toggle(row) }, nameOf(node))
+          : h("span", { class: "name" }, nameOf(node)),
+        row.runs > 1 ? h("span", { class: "runs", title: "Runs of the same recipe. The row shows the newest." }, plural(row.runs, "run")) : null,
+        time(node.createdAt, "when")),
+      problem ? h("div", { class: "l2 bad", title: problem }, problem) : second ? h("div", { class: "l2" }, second) : null));
 }
 
-// A thread shows its latest message. Its earlier ones and the threads under it open in place.
-function threadSection(t, ctx, sub) {
-  const key = `thread ${viewing.id} ${t.topic}`;
-  const open = openKeys.has(key);
-  const all = [...t.messages, ...t.subs.flatMap((s) => s.messages)];
-  const latest = new Date(t.latest).toISOString();
-  const earlier = t.messages.length - 1;
-  const more = earlier > 0 ? h("button", { type: "button", class: "link small more", onclick: () => toggle(key) },
-    open ? "Show only the latest" : plural(earlier, "earlier message")) : null;
-  // A thread under a thread opens below its link, which already names it.
-  return h("section", { class: `thread${sub ? " sub" : ""}`, "aria-label": `#${t.label}` },
-    sub ? null : h("div", { class: "thread-head" },
-      h("span", { class: "thread-name" }, `#${t.label}`),
-      h("span", { class: "small muted grow" }, joined(plural(all.length, "message"), time(latest, when(latest)))),
-      h("span", { class: "crew" }, writersOf(all, ctx).map(writerAvatar))),
-    open ? more : null,
-    t.messages.length ? h("ul", null, (open ? t.messages : t.messages.slice(-1)).map((m) => messageItem(m, ctx))) : null,
-    open ? null : more,
-    t.subs.length ? h("div", { class: "subs small" }, t.subs.map((s) => {
-      const subKey = `sub ${viewing.id} ${s.topic}`;
-      const subOpen = openKeys.has(subKey);
-      return h("div", null,
-        h("span", { class: "muted" }, "↳ "),
-        h("button", { type: "button", class: "link", "aria-expanded": subOpen ? "true" : "false", onclick: () => toggle(subKey) }, `#${s.label}`),
-        h("span", { class: "muted" }, " · ", joined(plural(s.messages.length, "message"), when(s.messages.at(-1).postedAt))),
-        subOpen ? threadSection(s, ctx, true) : null);
-    })) : null);
+function toggle(row) {
+  opened = opened?.key === row.key ? null : {
+    key: row.key, id: row.node.id, updated: row.node.lastUpdatedAt, organization: row.organization,
+    run: { id: row.node.id, name: row.node.name, kind: isSearch(row.node) ? "search" : "recipe run", query: row.node.query, runs: row.runs },
+    view: null, expanded: null, picked: null,
+  };
+  render();
+  if (opened) readPeek();
+  tell();
 }
 
-// The board in place of the grid, with the way back above it.
-function boardPage(ctx) {
-  const state = boards.get(viewing.id) || {};
-  const review = state.review;
-  const messages = (review?.messageBoard?.messages?.edges || []).map((e) => e.node)
-    .sort((a, b) => Date.parse(a.postedAt) - Date.parse(b.postedAt));
-  const count = review?.messageBoard?.messages?.count || 0;
+// --- the peek ------------------------------------------------------------------------------------------
+
+async function readPeek() {
+  const peek = opened;
+  if (!peek || peek.asking) return;
+  peek.asking = true;
+  const answer = await fetchJson(`peek?changeset=${encodeURIComponent(peek.id)}&updated=${encodeURIComponent(peek.updated || "")}`);
+  peek.asking = false;
+  if (opened !== peek) return;
+  const before = JSON.stringify(peek.picked);
+  peek.view = answer;
+  settle(peek);
+  render();
+  if (JSON.stringify(peek.picked) !== before) tell();
+  if (answer.reading) peek.timer = setTimeout(readPeek, PEEK_MS);
+}
+
+// What the groups are, by the grouping picked.
+function groupsOf(peek) {
+  const view = peek.view;
+  if (peek.run.kind !== "search") return view.kinds.map((k) => ({ key: `change ${k.label}`, label: k.label ?? "Found, nothing changed", repositories: k.repositories }));
+  return null;
+}
+
+// Keeps what the reader picked while it is still there. Until the reader picks, the peek opens the first repository of the
+// first kind of change, which can change while the peek is still reading.
+function settle(peek) {
+  const view = peek.view;
+  if (!view?.repositories || peek.picked === false) return;
+  const groups = groupsOf(peek);
+  const holding = groups?.find((g) => g.repositories.includes(peek.picked?.repository));
+  if (peek.chosen && view.repositories.some((r) => r.key === peek.picked?.repository) && (!groups || holding)) {
+    if (holding) {
+      peek.expanded ??= new Set();
+      peek.expanded.add(holding.key);
+      peek.picked.group = holding.label;
+    }
+    return;
+  }
+  const first = groups ? groups[0] : null;
+  const repository = first ? first.repositories[0] : view.repositories[0]?.key;
+  peek.expanded = first ? new Set([first.key]) : null;
+  peek.picked = repository ? { repository, group: first?.label ?? null } : null;
+  if (repository) filesFor(peek.id, repository);
+}
+
+// Opens a repository's diffs under its row, or closes them when they are open. Closed, the peek stays closed until the
+// reader opens one.
+function pick(repository, group) {
+  opened.chosen = true;
+  opened.asked = null;
+  opened.picked = opened.picked?.repository === repository ? false : { repository, group: group?.label ?? null };
+  if (opened.picked) filesFor(opened.id, repository);
+  render();
+  tell();
+}
+
+// The repositories the stepper goes through, in the order the list shows them, kind of change after kind of change.
+function sequenceOf(peek) {
+  const groups = groupsOf(peek);
+  return groups ? groups.flatMap((g) => g.repositories) : peek.view.repositories.map((r) => r.key);
+}
+
+// Opens the next or the previous repository, and its kind of change when the step crosses into another.
+function step(by) {
+  const order = sequenceOf(opened);
+  const next = order[order.indexOf(opened.picked.repository) + by];
+  if (!next) return;
+  const holding = groupsOf(opened)?.find((g) => g.repositories.includes(next));
+  if (holding) {
+    opened.expanded ??= new Set();
+    opened.expanded.add(holding.key);
+  }
+  opened.chosen = true;
+  opened.asked = null;
+  opened.picked = { repository: next, group: holding?.label ?? null };
+  filesFor(opened.id, next);
+  reveal = next;
+  render();
+  tell();
+}
+
+function expand(key) {
+  opened.chosen = true;
+  opened.expanded ??= new Set();
+  if (opened.expanded.has(key)) opened.expanded.delete(key);
+  else opened.expanded.add(key);
+  render();
+}
+
+function filesFor(id, repository) {
+  const key = `${id} ${repository}`;
+  if (!files.has(key) || files.get(key).error) {
+    files.set(key, { reading: true });
+    fetchJson(`files?changeset=${encodeURIComponent(id)}&repository=${encodeURIComponent(repository)}`).then((answer) => {
+      files.set(key, answer);
+      if (opened?.id === id) render();
+    });
+  }
+  return files.get(key);
+}
+
+function peekSection(peek) {
+  const view = peek.view;
+  const search = peek.run.kind === "search";
+  const order = view?.repositories && peek.picked ? sequenceOf(peek) : [];
+  const at = order.indexOf(peek.picked?.repository);
+  const stepper = order.length > 1 && at >= 0 ? [
+    h("span", { class: "pos" }, `${at + 1} of ${order.length}`),
+    h("button", { type: "button", class: "step", "aria-label": "Previous repository", disabled: at === 0, onclick: () => step(-1) }, "‹"),
+    h("button", { type: "button", class: "step", "aria-label": "Next repository", disabled: at === order.length - 1, onclick: () => step(1) }, "›"),
+  ] : null;
+  return h("section", { class: "peek", "aria-label": `What ${peek.run.name} ${search ? "found" : "changed"}` },
+    h("div", { class: "ph" }, h("span", { class: "grow" }), stepper,
+      !peek.picked ? null : peek.asked === "sent" ? h("span", { class: "asked", role: "status" }, "In the chat")
+        : h("button", { type: "button", class: "mod", disabled: peek.asked === "asking",
+          title: "Put this in the chat box, for your next question to Copilot", onclick: askCopilot }, "Ask Copilot"),
+      moderneLink(resultsUrl(peek.organization, peek.id), `Open ${search ? "the search" : "the run"} in Moderne`),
+      h("button", { type: "button", class: "x", "aria-label": "Close", onclick: () => { opened = null; render(); tell(); } }, "✕")),
+    peek.asked?.error ? h("p", { class: "note bad", role: "status" }, peek.asked.error) : null,
+    // Until the server has listed the repositories, a peek that is reading has nothing else to show.
+    !view || (view.reading && !view.repositories?.length)
+      ? h("p", { class: "note" }, loading(peek.run.kind === "search" ? "Reading what it found…" : "Reading what it changed…"))
+      : view.error && !view.repositories?.length ? h("p", { class: "bad" }, view.error)
+      : listOf(peek));
+}
+
+// A repository's row, and its diffs under it when it is the one open. Paths leave out an organization they all share.
+function repositoryRows(peek, repository, group, shared) {
+  const open = peek.picked && peek.picked.repository === repository.key;
+  const name = shared ? repository.path.slice(repository.path.indexOf("/") + 1) : repository.path;
   return [
-    h("header", { class: "board-head" },
-      h("button", { type: "button", class: "link small back", onclick: () => history.back() }, "‹ Changesets"),
-      h("h1", null, viewing.name, viewing.ordinal ? [" ", h("span", { class: "ordinal" }, `#${viewing.ordinal}`)] : null),
-      review ? h("p", { class: "small muted" }, joined(review.name, plural(count, "message")),
-        h("span", { class: "crew" }, writersOf(messages, ctx).map(writerAvatar))) : null),
-    state.error ? h("p", { class: "error" }, state.error) : null,
-    review || state.error ? null : h("p", { class: "small muted" }, "Reading the board…"),
-    count > messages.length ? h("p", { class: "small muted" }, `Showing the first ${messages.length.toLocaleString()} of ${count.toLocaleString()} messages.`) : null,
-    review ? threadsOf(messages).map((t) => threadSection(t, ctx, false)) : null,
+    h("button", { type: "button", class: "r", title: repository.path, "data-key": repository.key, "aria-expanded": open ? "true" : "false",
+      onclick: () => pick(repository.key, group) },
+      h("span", { class: "p" }, name), h("span", { class: "n" }, plural(repository.files, "file"))),
+    open ? diffsOf(peek, repository.key) : null,
   ];
 }
 
-// --- pull requests, read when asked ----------------------------------------------------------------
-
-function pullLabel(path, href) {
-  const number = /\/(?:pull|pull-requests|merge_requests|pullrequest)\/(\d+)/.exec(href || "");
-  return number ? `${path}#${number[1]}` : path;
+function listOf(peek) {
+  const view = peek.view;
+  const byKey = new Map(view.repositories.map((r) => [r.key, r]));
+  const shared = new Set(view.repositories.map((r) => r.path.split("/")[0])).size === 1 && view.repositories.every((r) => r.path.includes("/"));
+  const groups = groupsOf(peek);
+  if (!groups) {
+    const more = view.count - view.repositories.length;
+    return h("div", { class: "flat" }, view.repositories.map((r) => repositoryRows(peek, r, null, shared)),
+      more > 0 ? h("div", { class: "note" }, plural(more, "more repository", "more repositories")) : null);
+  }
+  const unread = view.count - view.read.length;
+  return h("div", null,
+    view.error ? h("div", { class: "note bad" }, view.error) : null,
+    groups.map((g) => {
+      const open = peek.expanded?.has(g.key);
+      return [
+        h("button", { type: "button", class: "g", "aria-expanded": open ? "true" : "false", onclick: () => expand(g.key) },
+          h("span", { class: "tw", "aria-hidden": "true" }, open ? "▼" : "▶"),
+          h("span", { class: "v", title: g.label }, g.label),
+          h("span", { class: "n" }, g.repositories.length.toLocaleString())),
+        open ? g.repositories.map((key) => byKey.get(key)).filter(Boolean).map((r) => repositoryRows(peek, r, g, shared)) : null,
+      ];
+    }),
+    !groups.length && !view.reading ? h("div", { class: "note" }, "Nothing to group") : null,
+    unread > 0 ? h("div", { class: "note" }, view.reading ? loading(`Reading ${plural(unread, "more repository", "more repositories")}…`)
+      : plural(unread, "more repository", "more repositories")) : null);
 }
 
-const PULL_STATE = { OPEN: ["Open", "succeeded"], DRAFT: ["Draft", "neutral"], MERGED: ["Merged", "working"], CLOSED: ["Closed", "failed"] };
-
-function pullStatus(pr) {
-  if (!pr) return null;
-  const [text, tone] = PULL_STATE[pr.state] || [pr.state, "neutral"];
-  const words = (value) => value && value.toLowerCase().replaceAll("_", " ");
-  return h("span", null, h("span", { class: `state ${tone}` }, text), h("span", { class: "muted" }, " ", joined(
-    pr.state === "OPEN" && pr.mergeable === "BLOCKED" && "blocked",
-    pr.buildState && `build ${words(pr.buildState)}`,
-    pr.review?.reviewDecision && pr.review.reviewDecision !== "UNKNOWN" && words(pr.review.reviewDecision))));
+function diffsOf(peek, repository) {
+  const read = files.get(`${peek.id} ${repository}`) || {};
+  if (read.reading) return h("div", { class: "diffs" }, h("p", { class: "note" }, loading("Reading the files…")));
+  if (read.error) return h("div", { class: "diffs" }, h("p", { class: "note bad" }, read.error));
+  const shown = read.files || [];
+  const more = (read.count || 0) - shown.length;
+  return h("div", { class: "diffs", "aria-label": "Diffs" },
+    shown.map((f) => [h("div", { class: "file" }, f.path), peek.run.kind === "search" ? matchLines(f.diff) : diffLines(f.diff),
+      f.cut ? h("p", { class: "note" }, "The rest of this diff is in Moderne.") : null]),
+    more > 0 ? h("p", { class: "note" }, `${plural(more, "more file")} in Moderne.`) : null);
 }
 
-async function readPulls(changesetId, commitId) {
-  pulls.set(commitId, { reading: true });
+// --- diffs ---------------------------------------------------------------------------------------------
+
+// A unified diff's hunks, each line with the one number the page shows: a removed line's old number, the others' new.
+function hunksOf(diff) {
+  const hunks = [];
+  let hunk = null;
+  let older = 0;
+  let newer = 0;
+  for (const line of String(diff || "").replace(/\n$/, "").split("\n")) {
+    const head = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(line);
+    if (head) {
+      hunk = [];
+      hunks.push(hunk);
+      older = Number(head[1]);
+      newer = Number(head[2]);
+    } else if (line.startsWith("diff --git")) {
+      hunk = null;
+    } else if (hunk && line.startsWith("-")) {
+      hunk.push({ type: "del", n: older++, text: line.slice(1) });
+    } else if (hunk && line.startsWith("+")) {
+      hunk.push({ type: "add", n: newer++, text: line.slice(1) });
+    } else if (hunk && !line.startsWith("\\")) {
+      hunk.push({ type: "ctx", n: newer++, text: line.slice(1) });
+      older++;
+    }
+  }
+  return hunks;
+}
+
+function codeLine(type, n, text) {
+  return h("div", { class: `l${type === "ctx" ? "" : ` ${type}`}` },
+    h("span", { class: "n" }, n), h("span", { class: "m", "aria-hidden": "true" }, { del: "−", add: "+", ctx: "", gap: "" }[type]),
+    h("span", { class: "t" }, text));
+}
+
+const gapLine = () => codeLine("gap", "⋯", "");
+
+function diffLines(diff) {
+  const hunks = hunksOf(diff);
+  if (!hunks.length) return h("p", { class: "note" }, "No line changes");
+  return hunks.map((hunk, i) => [i ? gapLine() : null, hunk.map((l) => codeLine(l.type, l.n, l.text))]);
+}
+
+// A search's diff with each match wrapped in {{marker id}}: its lines as they are, the matches marked. A match that runs
+// from one hunk into the next is the whole file, as `select:file` matches.
+const MARKER = /\{\{([0-9a-f-]{36})\}\}/g;
+const EXCERPT = 200; // a longer line with a match shows the part around its first match
+
+// A long line from a little before its first match, cut where no marker is split.
+function excerpt(text) {
+  const marks = [...text.matchAll(MARKER)];
+  if (!marks.length || text.replace(MARKER, "").length <= EXCERPT) return { text, before: false, after: false };
+  const start = Math.max(0, marks[0].index - 60);
+  let end = start + EXCERPT;
+  for (const m of marks) if (m.index < end && m.index + m[0].length > end) end = m.index + m[0].length;
+  return { text: text.slice(start, end), before: start > 0, after: end < text.length };
+}
+
+function matchLines(diff) {
+  const open = new Set();
+  const out = [];
+  for (const [i, hunk] of hunksOf(diff).entries()) {
+    if (open.size) return h("p", { class: "note" }, "Matches the whole file");
+    if (i) out.push(gapLine());
+    for (const line of hunk.filter((l) => l.type !== "del")) {
+      const shown = excerpt(line.text);
+      const parts = shown.before ? ["…"] : [];
+      let at = 0;
+      for (const m of shown.text.matchAll(MARKER)) {
+        if (m.index > at) parts.push(open.size ? h("mark", null, shown.text.slice(at, m.index)) : shown.text.slice(at, m.index));
+        if (open.has(m[1])) open.delete(m[1]);
+        else open.add(m[1]);
+        at = m.index + m[0].length;
+      }
+      if (at < shown.text.length) parts.push(open.size ? h("mark", null, shown.text.slice(at)) : shown.text.slice(at));
+      // The markers past the excerpt's end still open and close matches, so the next line starts in the right state.
+      for (const m of [...line.text.matchAll(MARKER)].slice([...shown.text.matchAll(MARKER)].length)) {
+        if (open.has(m[1])) open.delete(m[1]);
+        else open.add(m[1]);
+      }
+      if (shown.after) parts.push("…");
+      out.push(h("div", { class: "l" }, h("span", { class: "n" }, line.n), h("span", { class: "m" }), h("span", { class: "t" }, parts)));
+    }
+  }
+  return out.length ? out : h("p", { class: "note" }, "No matched lines");
+}
+
+// --- what Copilot can read -------------------------------------------------------------------------------
+
+// The page says what is open, so the canvas's selection action can answer Copilot with it.
+let telling = null;
+function tell() {
+  clearTimeout(telling);
+  telling = setTimeout(() => {
+    fetch("selection", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(selected()) }).catch(() => {});
+  }, 300);
+}
+
+function selected() {
+  const repository = opened?.picked && opened.view?.repositories?.find((r) => r.key === opened.picked.repository);
+  return opened ? {
+    organization: opened.organization, run: opened.run, group: opened.picked?.group ?? null,
+    repository: repository ? { key: repository.key, path: repository.path } : null,
+  } : { run: null };
+}
+
+// Puts what is open in the chat box, where the user's next message takes it to Copilot.
+async function askCopilot() {
+  const peek = opened;
+  peek.asked = "asking";
   render();
-  const answer = await fetchJson(`pulls?changeset=${encodeURIComponent(changesetId)}&commit=${encodeURIComponent(commitId)}`);
-  const edges = answer.data?.organization?.changesets?.edges?.[0]?.node?.commits?.edges?.[0]?.node?.repositories?.edges;
-  pulls.set(commitId, { error: answer.error, readAt: answer.readAt, repositories: (edges || []).map((e) => e.node) });
+  let error = null;
+  try {
+    const res = await fetch("ask", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(selected()) });
+    if (!res.ok) error = (await res.json().catch(() => null))?.error || `The canvas server answered ${res.status}.`;
+  } catch (e) {
+    error = `The canvas server did not answer: ${e.message}`;
+  }
+  if (opened !== peek) return;
+  peek.asked = error ? { error } : "sent";
   render();
+  if (!error) {
+    setTimeout(() => {
+      if (opened === peek && peek.asked === "sent") {
+        peek.asked = null;
+        render();
+      }
+    }, 2500);
+  }
 }
 
-// A commit job's branches and pull requests, and their state once asked for.
-function pullRequestsOf(row) {
-  const { commit } = row;
-  const results = resultsOf(commit);
-  const read = pulls.get(commit.id);
-  const states = new Map((read?.repositories || []).map((r) => [r.repository.path, r.pullRequestStatus]));
-  const more = (commit.tally?.succeededCount || 0) - results.length;
-  return h("div", { class: "pulls small" },
-    h("ul", null, results.map((r) =>
-      h("li", null, link(r.resultLink, isPullRequest(r) ? pullLabel(r.repository.path, r.resultLink) : `${r.repository.path} branch`),
-        states.get(r.repository.path) ? [" ", pullStatus(states.get(r.repository.path))] : null))),
-    more > 0 ? h("div", { class: "muted" }, `and ${more} more`) : null,
-    results.some(isPullRequest) ? h("div", { class: "line" },
-      h("button", { type: "button", class: "boxed", disabled: read?.reading, onclick: () => readPulls(row.changesetId, commit.id) },
-        read?.reading ? "Reading pull requests…" : read?.repositories ? "Read pull request state again" : "Show pull request state"),
-      read?.error ? h("span", { class: "bad" }, read.error) : null,
-      read?.readAt && !read.reading ? h("span", { class: "muted" }, "read ", time(read.readAt)) : null) : null);
-}
+// --- the page ----------------------------------------------------------------------------------------------
 
-// --- the page ---------------------------------------------------------------------------------------
-
-function anyRunning() {
-  const org = last?.data?.organization;
-  const root = org?.changeset?.edges?.[0]?.node;
-  const agents = [root?.review?.agents || [], (org?.children?.edges || []).map((e) => e.node.review?.agents || [])].flat(2);
-  return agents.some((agent) => agent.status === "RUNNING");
-}
-
-// The goal's prompt, behind the Prompt button in the head.
-function showPrompt(ctx) {
-  const prompt = ctx.agents.find((a) => a.goal)?.sessions.find((s) => s.onRoot && s.prompt)?.prompt || "";
-  const open = !!prompt && openKeys.has("prompt");
-  const button = $("prompt-toggle");
-  button.hidden = !prompt;
-  button.textContent = open ? "Hide prompt" : "Prompt";
-  button.setAttribute("aria-expanded", open ? "true" : "false");
-  $("prompt").hidden = !open;
-  $("prompt").textContent = open ? prompt : "";
+// "Codex chat in GitHub": the agent that started the changeset and where its runs went.
+function subOf(node, organization, children) {
+  const goal = (node.review?.agents || []).filter((a) => /\bchat$/.test(a.tool || ""))
+    .sort((a, b) => Date.parse(a.startedAt) - Date.parse(b.startedAt))[0];
+  const orgs = [...new Set(children.map((e) => e.organization?.name).filter(Boolean))];
+  const where = organization?.id && organization.id !== "ε" ? organization.name : orgs.length === 1 ? orgs[0] : null;
+  const what = goal ? goal.tool.replace(/^\w/, (c) => c.toUpperCase()) : null;
+  const parts = [[what, where ? `in ${where}` : null].filter(Boolean).join(" "),
+    ["started ", time(node.createdAt)], node.lastUpdatedAt ? ["updated ", time(node.lastUpdatedAt)] : null].filter((p) => p && p.length);
+  return parts.flatMap((p, i) => (i ? [" · ", p] : [p])).flat(Infinity).filter(Boolean);
 }
 
 function render(error) {
@@ -974,39 +704,45 @@ function render(error) {
   if (!last) return;
   const org = last.data.organization;
   const edge = org?.changeset?.edges?.[0];
-  const main = $("main");
   if (!edge) {
     $("title").textContent = "No changeset";
-    $("prompt-toggle").hidden = true;
-    $("prompt").hidden = true;
-    main.replaceChildren(h("p", null, `Moderne has no changeset ${last.changeset} that you can see.`));
+    $("sub").textContent = "";
+    $("main").replaceChildren(h("p", { class: "sub" }, `Moderne has no changeset ${last.changeset} that you can see.`));
     return;
   }
   const node = edge.node;
   const children = org.children?.edges || [];
   const count = org.children?.count || 0;
-  const { agents, watchers } = teamOf(node, children);
-  if (picked && !agents.some((a) => a.key === picked)) picked = null;
-  const ctx = {
-    children, count, read: children.length, agents, watchers, self: last.self,
-    ordinals: ordinalsOf(children, count <= children.length),
-  };
   $("title").textContent = node.name;
-  $("title").title = node.id;
+  $("title").title = node.name;
   document.title = `${node.name} · Moderne`;
-  showPrompt(ctx);
-  document.body.classList.toggle("on-board", !!viewing);
-  main.replaceChildren(...(viewing ? boardPage(ctx) : [
-    watchingOf(ctx),
-    gridOf(rowsOf(node, children, count), ctx),
-    agentList(ctx),
-  ]).flat(Infinity).filter(Boolean));
-  // Read on its own beat, so the time is for screen readers and the error that says what is stale.
-  $("status").className = "sr-only";
-  $("status").textContent = `Read ${new Date(last.readAt).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
+  $("open").replaceChildren(moderneLink(resultsUrl(edge.organization?.id, node.id), "Open the changeset in Moderne") || "");
+  $("sub").replaceChildren(...subOf(node, edge.organization, children));
+  const rows = rowsOf(children);
+  if (opened && !rows.some((r) => r.key === opened.key)) opened = null;
+  $("main").replaceChildren(
+    rows.length ? h("div", { class: "list" }, rows.map((row) => [rowItem(row), opened?.key === row.key ? peekSection(opened) : null]).flat())
+      : h("p", { class: "sub" }, "Nothing has run under this changeset yet."),
+    count > children.length ? h("p", { class: "older muted" }, `${plural(count - children.length, "older changeset")} are in Moderne.`) : "");
+  if (reveal) {
+    [...document.querySelectorAll(".peek .r")].find((el) => el.dataset.key === reveal)?.scrollIntoView({ block: "nearest" });
+    reveal = null;
+  }
 }
 
-// --- reading --------------------------------------------------------------------------------------
+// A peek whose changeset Moderne updated since is read again.
+function follow() {
+  if (!opened) return;
+  const row = rowsOf(last?.data?.organization?.children?.edges || []).find((r) => r.key === opened.key);
+  if (row && (row.node.id !== opened.id || row.node.lastUpdatedAt !== opened.updated)) {
+    clearTimeout(opened.timer);
+    Object.assign(opened, { id: row.node.id, updated: row.node.lastUpdatedAt, runs: row.runs });
+    opened.run = { ...opened.run, id: row.node.id, runs: row.runs };
+    readPeek();
+  }
+}
+
+// --- reading -------------------------------------------------------------------------------------------------
 
 // One of the canvas server's routes, or { error } when the server did not give it.
 async function fetchJson(path) {
@@ -1018,17 +754,21 @@ async function fetchJson(path) {
   }
 }
 
+function anyRunning() {
+  const children = last?.data?.organization?.children?.edges || [];
+  return children.some((e) => running(e.node));
+}
+
 async function read() {
   if (reading) return;
   reading = true;
   clearTimeout(timer);
-  if (!last) $("status").textContent = "Reading the changeset from Moderne…";
   const answer = await fetchJson("changeset");
   reading = false;
   if (answer.data?.organization) last = answer;
-  if (viewing) readBoard(viewing.id);
   render(answer.error || null);
-  if (!last) $("status").textContent = "";
+  if (!last) $("sub").textContent = "";
+  follow();
   schedule();
 }
 
@@ -1038,14 +778,15 @@ function schedule() {
   timer = setTimeout(() => (document.hidden ? schedule() : read()), anyRunning() ? RUNNING_MS : IDLE_MS);
 }
 
-// The number of agent columns follows the panel's width.
-let resizing = null;
-window.addEventListener("resize", () => {
-  clearTimeout(resizing);
-  resizing = setTimeout(() => render(), 150);
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && opened) {
+    opened = null;
+    render();
+    tell();
+  }
 });
 
-$("prompt-toggle").addEventListener("click", () => toggle("prompt"));
+$("sub").replaceChildren(loading("Reading the changeset from Moderne…"));
 read();
 </script>
 </body>

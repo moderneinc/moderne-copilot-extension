@@ -317,9 +317,12 @@ scenarios.attach = async function () {
     await until(() => tools(dir).length === 2);
     const [first, second] = tools(dir);
     const address = `${CS}/20261111150000-FaKe1`;
-    check("attach: returns the address", first?.result?.startsWith(`Attached to changeset ${CS} as ${address}.\n`), first);
+    check("attach: tells the agent what to tell the user, then its address", first?.result?.startsWith(`Attached to changeset ${CS}. Tell the user only`) &&
+        first.result.includes(`What follows is for you, not the user.\n\nThis session's address is ${address}.`), first);
     check("attach: says messages arrive as user messages and to name the address",
-        /arrive here as user messages/.test(first?.result) && /`mod agent send`, name this address/.test(first?.result), first?.result);
+        /arrive here as user messages/.test(first?.result) && /`mod agent send`, and name this address/.test(first?.result), first?.result);
+    check("attach: says the user supervises the work, so answers are about the work and not how they were found",
+        /The user supervises this changeset's work and steers it\./.test(first?.result) && /Leave out how you found it/.test(first?.result), first?.result);
     check("attach: says how to read the changeset and its boards with mod graphql",
         first?.result?.includes(`    mod graphql -f id=${CS} '\n      query($id: ID!) {`) &&
         first?.result?.includes("    mod graphql -f id=<changeset id> '\n      query($id: ID!, $after: String, $where: MessageBoardMessageWhereInput) {"),
@@ -537,7 +540,7 @@ scenarios.recordAndPickUp = async function () {
     const first = startExt(dir, { HARNESS_SESSION_ID: COPILOT_SESSION, CALL_TOOL: JSON.stringify([{ changeset: CS }]) });
     await until(() => tools(dir).length === 1, WAIT);
     const address = `${CS}/${FAKE1}`;
-    check("record: the tool returns the address", tools(dir)[0]?.result?.startsWith(`Attached to changeset ${CS} as ${address}.\n`), tools(dir)[0]);
+    check("record: the tool returns the address", tools(dir)[0]?.result?.includes(`This session's address is ${address}.`), tools(dir)[0]);
     check("record: the first attach opens a new session, with no --session",
         sameJson(fakeStarts(dir)[0]?.slice(0, 4), ["agent", "attach", CS, "--inbox"]), fakeStarts(dir));
     check("record: written for the Copilot session once attach opened it",
@@ -605,7 +608,7 @@ scenarios.recordUpdatedWhenPickUpFails = async function () {
     console.log(`      (warning: ${JSON.stringify(warnings[0])})`);
     check("new session: mod's reason is logged", run.stderr.includes(`mod: Unable to pick up session ${FAKE1}: it ended CANCELED. Opening a new session.`), run.stderr);
     check("new session: moderne_attach answers the new address, with no other mod",
-        tools(dir)[0]?.result?.startsWith(`Attached to changeset ${CS} as ${CS}/${FAKE2}.`) && fakeStarts(dir).length === 2, { tool: tools(dir)[0], starts: fakeStarts(dir) });
+        tools(dir)[0]?.result?.includes(`This session's address is ${CS}/${FAKE2}.`) && fakeStarts(dir).length === 2, { tool: tools(dir)[0], starts: fakeStarts(dir) });
     run.child.stdin.end();
     await run.exited;
 };
@@ -622,7 +625,7 @@ scenarios.pickUpFailsThenAttachTriesAgain = async function () {
         log.options.level === "warning", log);
     check("pick up fails: moderne_attach later picks the recorded session up",
         fakeStarts(dir).length === 2 && fakeStarts(dir).every((a) => a[3] === "--session" && a[4] === FAKE1) &&
-        tools(dir)[0]?.result?.startsWith(`Attached to changeset ${CS} as ${CS}/${FAKE1}.`), { starts: fakeStarts(dir), tool: tools(dir)[0] });
+        tools(dir)[0]?.result?.includes(`This session's address is ${CS}/${FAKE1}.`), { starts: fakeStarts(dir), tool: tools(dir)[0] });
     check("pick up fails: the record stays", sameJson(sessionsIn(recordOf(dir)), [{ changeset: CS, session: FAKE1 }]));
     run.child.stdin.end();
     await run.exited;
@@ -834,19 +837,21 @@ scenarios.recordNamesItsSessionsHome = async function () {
 
 const FIXTURES = join(HERE, "fixtures");
 const ROOT = "20261108042531-nYfvW";
-const COMMIT = "95586407-2c44-4b09-8f4e-ecd712343a86";
+const RUN = "20261202094922-AcMe1";
+const SEARCH = "20261203045716-AcMe2";
+const TENANT = "https://acme.moderne.io";
 
-function get(url, { host, method = "GET" } = {}) {
+function get(url, { host, method = "GET", origin, body } = {}) {
     return new Promise((resolve) => {
         const u = new URL(url);
-        const req = request({ host: "127.0.0.1", port: u.port, path: u.pathname + u.search, method,
-            headers: host ? { Host: host } : {} }, (res) => {
+        const headers = { ...(host ? { Host: host } : {}), ...(origin ? { Origin: origin } : {}) };
+        const req = request({ host: "127.0.0.1", port: u.port, path: u.pathname + u.search, method, headers }, (res) => {
             let body = "";
             res.on("data", (d) => (body += d));
             res.on("end", () => resolve({ status: res.statusCode, headers: res.headers, body }));
         });
         req.on("error", (e) => resolve({ status: 0, error: e.code }));
-        req.end();
+        req.end(body);
     });
 }
 
@@ -857,6 +862,7 @@ scenarios.canvasServe = async function () {
     const dir = prepare("canvas-serve");
     const run = startExt(dir, {
         FAKE_GRAPHQL_DIR: FIXTURES,
+        FAKE_TENANT: TENANT,
         CANVAS_OPS: JSON.stringify([
             { open: { instanceId: "a", input: { changeset: ROOT } } },
             { open: { instanceId: "a", input: { changeset: `moderne://changeset/${ROOT}` } } },
@@ -868,7 +874,9 @@ scenarios.canvasServe = async function () {
     const declared = records(dir).find((r) => r.kind === "join").canvases[0];
     check("canvas: declared as moderne-changeset, Moderne changeset, input { changeset }",
         declared.id === "moderne-changeset" && declared.displayName === "Moderne changeset" &&
-        JSON.stringify(declared.inputSchema.required) === '["changeset"]' && !declared.actions, declared);
+        JSON.stringify(declared.inputSchema.required) === '["changeset"]', declared);
+    check("canvas: declares one action, selection, that takes no input",
+        sameJson(declared.actions?.map((a) => [a.name, a.inputSchema]), [["selection", { type: "object", properties: {} }]]), declared.actions);
     console.log(`      (description: ${JSON.stringify(declared.description)})`);
     check("canvas: still only the three tools", records(dir).find((r) => r.kind === "join").tools.length === 3);
     const urls = opens(dir).map((r) => r.result.url);
@@ -891,6 +899,7 @@ scenarios.canvasServe = async function () {
     check("canvas: changeset route answers the read", answer.status === 200 && body.changeset === ROOT &&
         body.data?.organization?.changeset?.edges?.[0]?.node?.id === ROOT && body.error === null && !!body.readAt, answer.body.slice(0, 200));
     check("canvas: mod graphql got -f id=<changeset> and the query on stdin", /graphql begin changeset \{"id":"20261108042531-nYfvW"\}/.test(fakeLog(dir)), fakeLog(dir));
+    check("canvas: the read names the Moderne the CLI uses, for links", body.web === TENANT, body.web);
 
     const token = new URL(url).pathname.split("/")[1];
     const wrongToken = url.replace(token, token.slice(0, -1) + (token.endsWith("A") ? "B" : "A"));
@@ -913,59 +922,153 @@ scenarios.canvasServe = async function () {
     check("canvas: three reads at once share one mod process", graphqlBegins(dir, "changeset") - before === 1 &&
         burst.every((r) => r.status === 200), graphqlBegins(dir, "changeset") - before);
 
-    const badPulls = [await get(url + "pulls?changeset=20261111161851-wZo95&commit=x%3By"), await get(url + `pulls?changeset=bad%20id&commit=${COMMIT}`), await get(url + "pulls")];
-    check("canvas: pulls refuses bad ids with 400", badPulls.every((r) => r.status === 400), badPulls.map((r) => r.status));
-    const pulls = await get(url + `pulls?changeset=20261111161851-wZo95&commit=${COMMIT}`);
-    check("canvas: pulls answers the pull request state", pulls.status === 200 && /"state":"OPEN"/.test(pulls.body), pulls.body.slice(0, 300));
     check("canvas: nothing on stdout", run.stdout === "", run.stdout);
     run.child.stdin.end();
     await run.exited;
 };
 
-// The page tells this Copilot session's own watcher from other people's by the address it attached as.
-scenarios.canvasSelf = async function () {
-    const dir = prepare("canvas-self");
-    const other = "20261108022410-spdOz";
-    const run = startExt(dir, {
-        HARNESS_SESSION_ID: COPILOT_SESSION,
-        FAKE_GRAPHQL_DIR: FIXTURES,
-        CALL_TOOL: JSON.stringify([{ changeset: ROOT }]),
-        CANVAS_OPS: JSON.stringify([
-            { open: { instanceId: "a", input: { changeset: ROOT } } },
-            { open: { instanceId: "b", input: { changeset: other } } },
-        ]),
-    });
-    await until(() => tools(dir).length === 1 && opens(dir).length === 2 && existsSync(recordOf(dir)), WAIT);
-    const [own, elsewhere] = opens(dir).map((r) => r.result.url);
-    const ownRead = JSON.parse((await get(own + "changeset")).body || "{}");
-    const otherRead = JSON.parse((await get(elsewhere + "changeset")).body || "{}");
-    check("canvas self: the read names the session this Copilot session attached as", ownRead.self === `${ROOT}/${FAKE1}`, ownRead.self);
-    check("canvas self: and still carries the read", ownRead.data?.organization?.changeset?.edges?.[0]?.node?.id === ROOT, ownRead.error);
-    check("canvas self: none on a changeset it did not attach to", otherRead.self === null, otherRead.self);
+// What a run changed, read for the peek under its row: its repositories in one read, then each one's files in a read of
+// its own, grouped by kind of change and by file.
+const peekOf = async (url, changeset, updated = "t1") => {
+    let answer;
+    for (const end = Date.now() + WAIT; Date.now() < end; await sleep(100)) {
+        answer = JSON.parse((await get(url + `peek?changeset=${changeset}&updated=${updated}`)).body || "{}");
+        if (answer.reading === false) {
+            break;
+        }
+    }
+    return answer;
+};
+const readsOf = (dir, kind) => [...fakeLog(dir).matchAll(new RegExp(`graphql begin ${kind} (\\{.*\\})`, "g"))].map((m) => JSON.parse(m[1]));
+
+scenarios.canvasPeek = async function () {
+    const dir = prepare("canvas-peek");
+    const run = startExt(dir, { FAKE_GRAPHQL_DIR: FIXTURES, FAKE_TENANT: TENANT,
+        CANVAS_OPS: JSON.stringify([{ open: { instanceId: `moderne-changeset-${ROOT}`, input: { changeset: ROOT } } }]) });
+    await until(() => opens(dir).length === 1, WAIT);
+    const url = opens(dir)[0].result.url;
+    const bad = [await get(url + "peek"), await get(url + "peek?changeset=bad%20id"), await get(url + `peek?changeset=${RUN}&updated=${"x".repeat(41)}`)];
+    check("peek: refuses a missing or bad changeset, or a long updated, with 400", bad.every((r) => r.status === 400), bad.map((r) => r.status));
+
+    const peek = await peekOf(url, RUN);
+    check("peek: lists the repositories the run changed, with their files, and how many there are",
+        peek.kind === "run" && peek.count === 5 && sameJson(peek.repositories.map((r) => [r.path, r.files]),
+            [["acme/hooks", 1], ["acme/lms", 2], ["acme/rails", 1], ["acme/linter", 1]]), peek);
+    const path = (key) => peek.repositories.find((r) => r.key === key)?.path;
+    check("peek: groups the repositories by kind of change", sameJson(peek.kinds.map((k) => [k.label, k.repositories.map(path)]), [
+        ["rack 3.2.x → 3.2.9", ["acme/hooks", "acme/rails", "acme/linter"]],
+        ["rack 3.0.11 → 3.0.18", ["acme/lms"]],
+    ]), peek.kinds);
+    const reads = readsOf(dir, "files");
+    check("peek: reads each repository's files in a mod graphql of its own, named by origin, path and branch",
+        sameJson(reads.map((v) => [v.id, v.origin, v.path, v.branch]).sort(), [
+            [RUN, "github.com", "acme/hooks", "main"], [RUN, "github.com", "acme/linter", "main"],
+            [RUN, "github.com", "acme/lms", "master"], [RUN, "github.com", "acme/rails", "main"]]), reads);
+
+    await peekOf(url, RUN);
+    check("peek: asked again for the same update, reads nothing again", readsOf(dir, "repositories").length === 1 && readsOf(dir, "files").length === 4,
+        [readsOf(dir, "repositories").length, readsOf(dir, "files").length]);
+    await peekOf(url, RUN, "t2");
+    check("peek: after Moderne updated the run, lists it again but keeps files whose count is the same",
+        readsOf(dir, "repositories").length === 2 && readsOf(dir, "files").length === 4, [readsOf(dir, "repositories").length, readsOf(dir, "files").length]);
+
+    const lms = peek.repositories.find((r) => r.path === "acme/lms");
+    const files = JSON.parse((await get(url + `files?changeset=${RUN}&repository=${encodeURIComponent(lms.key)}`)).body || "{}");
+    check("files: answers a repository's files with their diffs", files.error === null && files.count === 2 &&
+        sameJson(files.files.map((f) => f.path), ["Gemfile.lock", "gems/http/Gemfile.lock"]) && files.files.every((f) => f.diff.includes("+    rack (3.0.18)")), files);
+    const unknown = [await get(url + `files?changeset=${RUN}&repository=nope`), await get(url + `files?changeset=20261111111111-NoPee&repository=${encodeURIComponent(lms.key)}`)];
+    check("files: refuses a repository the peek did not list with 400", unknown.every((r) => r.status === 400), unknown.map((r) => r.status));
+
+    const search = await peekOf(url, SEARCH);
+    check("peek: a search lists where it found something, and has no kinds of change", search.kind === "search" && sameJson(search.kinds, []) &&
+        sameJson(search.repositories.map((r) => r.path), ["acme/raft"]), search);
+    check("peek: and reads a search's files with its matches marked", readsOf(dir, "matches").length === 1 && readsOf(dir, "matches")[0].path === "acme/raft",
+        readsOf(dir, "matches"));
     run.child.stdin.end();
     await run.exited;
 };
 
-// A board is read when the page opens it, every page of it into one answer.
-scenarios.canvasBoard = async function () {
-    const dir = prepare("canvas-board");
-    const run = startExt(dir, { FAKE_GRAPHQL_DIR: FIXTURES, CANVAS_OPS: JSON.stringify([{ open: { instanceId: "a", input: { changeset: ROOT } } }]) });
-    await until(() => opens(dir).length === 1);
+// The page says what the user has open, and Copilot reads it through the canvas's selection action.
+scenarios.canvasSelection = async function () {
+    const dir = prepare("canvas-selection");
+    const instanceId = `moderne-changeset-${ROOT}`;
+    const run = startExt(dir, { FAKE_GRAPHQL_DIR: FIXTURES, FAKE_TENANT: TENANT,
+        CANVAS_OPS: JSON.stringify([
+            { open: { instanceId, input: { changeset: ROOT } } },
+            { action: { instanceId: "elsewhere", actionName: "selection" } },
+            { action: { instanceId, actionName: "selection" } },
+            { wait: 6000 },
+            { action: { instanceId, actionName: "selection" } },
+            { wait: 60000 },
+        ]) });
+    await until(() => opens(dir).length === 1, WAIT);
     const url = opens(dir)[0].result.url;
-    const bad = [await get(url + "board"), await get(url + "board?changeset=bad%20id")];
-    check("board: refuses a missing or bad changeset with 400", bad.every((r) => r.status === 400), bad.map((r) => r.status));
-    const res = await get(url + `board?changeset=${ROOT}`);
-    const body = JSON.parse(res.body || "{}");
-    const messages = body.data?.organization?.changesets?.edges?.[0]?.node?.review?.messageBoard?.messages;
-    check("board: reads every page into one answer, in the order posted", res.status === 200 && body.error === null &&
-        messages?.edges?.map((e) => e.node.id).join(",") === "m1,m2,m3", res.body.slice(0, 300));
-    check("board: the next page starts after the last one's cursor",
-        new RegExp(`graphql begin board \\{"id":"${ROOT}","after":"cursor-2"\\}`).test(fakeLog(dir)), fakeLog(dir));
-    const again = JSON.parse((await get(url + `board?changeset=${ROOT}`)).body || "{}");
-    check("board: a second read is not doubled by the first",
-        again.data?.organization?.changesets?.edges?.[0]?.node?.review?.messageBoard?.messages?.edges?.length === 3, again);
+    const origin = new URL(url).origin;
+    const peek = await peekOf(url, RUN);
+    const lms = peek.repositories.find((r) => r.path === "acme/lms");
+    const chosen = { organization: "ALL/Acme", run: { id: RUN, name: "Upgrade Rack", kind: "recipe run", runs: 2 },
+        group: "rack 3.0.11 → 3.0.18", repository: { key: lms.key, path: lms.path } };
+    const post = (body, options) => get(url + "selection", { method: "POST", body: JSON.stringify(body), ...options });
+    const refused = await post(chosen, {});
+    check("selection: a POST that is not from the page is refused with 404", refused.status === 404, refused.status);
+    const badBody = [await post({ run: { id: "not an id" } }, { origin }), await get(url + "selection", { method: "POST", body: "not json", origin })];
+    check("selection: refuses a selection it can't read with 400", badBody.every((r) => r.status === 400), badBody.map((r) => r.status));
+    const taken = await post(chosen, { origin });
+    check("selection: takes the page's selection", taken.status === 204, taken);
+
+    await until(() => records(dir).filter((r) => r.kind.startsWith("canvas.action") || r.kind === "canvas.error").length === 3, 12_000);
+    const [elsewhere] = records(dir).filter((r) => r.kind === "canvas.error");
+    check("selection: a panel that isn't open is refused with a CanvasError that says how panels are named",
+        elsewhere?.code === "not_open" && elsewhere.error.includes(`moderne-changeset-<changeset id>`), elsewhere);
+    const [before, after] = records(dir).filter((r) => r.kind === "canvas.action").map((r) => r.result);
+    check("selection: before the user opens anything, says nothing is open", before?.changeset === ROOT && before.open === null, before);
+    check("selection: then names the run, the kind of change and the repository, with links to Moderne",
+        after?.open?.id === RUN && after.open.name === "Upgrade Rack" && after.open.runs === 2 &&
+        after.open.link === `${TENANT}/results/ALL%2FAcme/${RUN}` && after.change === "rack 3.0.11 → 3.0.18" &&
+        after.repository?.path === "acme/lms" && after.repository.link === `${TENANT}/results/ALL%2FAcme/${RUN}?repo=acme%2Flms`, after);
+    check("selection: and says how to read the rest of the run with mod study",
+        after?.readMore?.some((line) => line.includes(`mod study moderne://changeset/${RUN} --data-table SourcesFileResults`)) &&
+        after.readMore.some((line) => line.includes("--patches")), after?.readMore);
+    check("selection: with the diffs of the repository's files", sameJson(after?.diffs?.map((d) => d.path), ["Gemfile.lock", "gems/http/Gemfile.lock"]) &&
+        after.diffs.every((d) => d.diff.includes("+    rack (3.0.18)")) && after.filesInRepository === 2, after?.diffs);
     run.child.stdin.end();
     await run.exited;
+};
+
+// The page's Ask Copilot button puts what is open in the chat box, as a pill the user's next message carries.
+scenarios.canvasAsk = async function () {
+    for (const failing of [false, true]) {
+        const dir = prepare(failing ? "canvas-ask-fails" : "canvas-ask");
+        const instanceId = `moderne-changeset-${ROOT}`;
+        const run = startExt(dir, { FAKE_GRAPHQL_DIR: FIXTURES, FAKE_TENANT: TENANT, ...(failing ? { STUB_ATTACH_FAIL: "1" } : {}),
+            CANVAS_OPS: JSON.stringify([{ open: { instanceId, input: { changeset: ROOT } } }]) });
+        await until(() => opens(dir).length === 1, WAIT);
+        const url = opens(dir)[0].result.url;
+        const origin = new URL(url).origin;
+        const peek = await peekOf(url, RUN);
+        const lms = peek.repositories.find((r) => r.path === "acme/lms");
+        const chosen = { organization: "ALL/Acme", run: { id: RUN, name: "Upgrade Rack", kind: "recipe run", runs: 1 },
+            group: "rack 3.0.11 → 3.0.18", repository: { key: lms.key, path: lms.path } };
+        const ask = (body, options) => get(url + "ask", { method: "POST", body: JSON.stringify(body), ...options });
+        if (failing) {
+            const res = await ask(chosen, { origin });
+            check("ask: when Copilot won't take it, says to ask in the chat instead", res.status === 502 &&
+                JSON.parse(res.body || "{}").error === "Copilot didn't take it. Ask in the chat, and Copilot can read what is open here.", res);
+        } else {
+            const refused = [await ask(chosen, {}), await ask({ run: null }, { origin })];
+            check("ask: refuses a POST not from the page, and one with nothing open", refused[0].status === 404 && refused[1].status === 400,
+                refused.map((r) => r.status));
+            const res = await ask(chosen, { origin });
+            const pushed = records(dir).find((r) => r.kind === "attachments")?.params;
+            const [pill] = pushed?.attachments ?? [];
+            check("ask: puts the kind of change and the repository in the chat box, bound to the panel", res.status === 204 &&
+                pushed.instanceId === instanceId && pill?.type === "extension_context" && pill.title === "rack 3.0.11 → 3.0.18 in lms", pushed);
+            check("ask: with what the selection action answers, diffs and all", pill?.payload?.open?.id === RUN &&
+                pill.payload.repository?.path === "acme/lms" && pill.payload.diffs?.length === 2 && pill.payload.readMore?.length > 0, pill?.payload);
+        }
+        run.child.stdin.end();
+        await run.exited;
+    }
 };
 
 scenarios.canvasReadFails = async function () {
@@ -2794,6 +2897,107 @@ scenarios.startSession = async function () {
             "\"relative/folder\" is not an absolute path. Give the working set's folder, such as /home/me/repos."), relative);
     run.child.kill("SIGTERM");
     await run.exited;
+};
+
+// --- kinds of change --------------------------------------------------------------------------------
+
+// A Gemfile.lock hunk as a recipe that moves Rack along its minor line writes it.
+const rackLock = (file, from, to) => `diff --git a/${file} b/${file}\nindex fd725c4..9119a49 100644\n--- a/${file}\n+++ b/${file}\n` +
+    `@@ -121,7 +121,7 @@ \n     puma (7.1.0)\n       nio4r (~> 2.0)\n     racc (1.8.1)\n-    rack (${from})\n+    rack (${to})\n` +
+    "     rack-test (2.2.0)\n       rack (>= 1.3)\n";
+// A loop that deletes a slice's keys from a map, made clear(slice), as a Go modernization recipe wrote it.
+const clearLoop = (file, slice, map, key) => `diff --git a/${file} b/${file}\nindex a15e3fd..9c65cc7 100644\n--- a/${file}\n+++ b/${file}\n` +
+    `@@ -46,9 +46,7 @@ \n \tts.mu.Lock()\n \tdefer ts.mu.Unlock()\n-\tfor _, ${key} := range ${slice} {\n-\t\tdelete(${map}, ${key})\n-\t}\n` +
+    `+\tclear(${slice})\n }\n`;
+
+scenarios.kindsOfChange = async function () {
+    const { kindsOfChange, editsOf } = await import(pathToFileURL(join(SRC, "changes.mjs")).href);
+    const repo = (path, ...files) => ({ path, files: files.map(([file, diff]) => ({ path: file, diff })) });
+    const shown = (kinds) => kinds.map((k) => [k.label, k.repositories.map((r) => r.path)]);
+
+    check("kinds: a hunk's edit is its removed and added lines, without the headers or the context",
+        sameJson(editsOf(rackLock("Gemfile.lock", "3.2.4", "3.2.9")), [{ removed: ["rack (3.2.4)"], added: ["rack (3.2.9)"] }]));
+
+    const rack = kindsOfChange([
+        repo("acme/hooks", ["Gemfile.lock", rackLock("Gemfile.lock", "3.2.4", "3.2.9")]),
+        repo("acme/lms", ...["Gemfile.lock", "gems/http/Gemfile.lock", "gems/events/Gemfile.lock"]
+            .map((f) => [f, rackLock(f, "3.0.11", "3.0.18")])),
+        repo("acme/linter", ["dependencies/Gemfile.lock", rackLock("dependencies/Gemfile.lock", "3.2.7", "3.2.9")]),
+        repo("acme/samples", ...["api/auth/Gemfile.lock", "hooks/review/Gemfile.lock"].map((f) => [f, rackLock(f, "2.2.8.1", "2.2.26")])),
+        repo("acme/rails", ["Gemfile.lock", rackLock("Gemfile.lock", "3.2.8", "3.2.9")]),
+        repo("acme/lint", ["Gemfile.lock", rackLock("Gemfile.lock", "3.2.8", "3.2.9")]),
+        repo("acme/entitlements", ["Gemfile.lock", rackLock("Gemfile.lock", "3.1.20", "3.1.24")]),
+    ]);
+    check("kinds: repositories that moved to the same version group together whatever they moved from, the largest group first, " +
+        "then by files", sameJson(shown(rack), [
+        ["rack 3.2.x → 3.2.9", ["acme/hooks", "acme/linter", "acme/rails", "acme/lint"]],
+        ["rack 3.0.11 → 3.0.18", ["acme/lms"]],
+        ["rack 2.2.8.1 → 2.2.26", ["acme/samples"]],
+        ["rack 3.1.20 → 3.1.24", ["acme/entitlements"]],
+    ]), shown(rack));
+    check("kinds: a repository keeps all its files under its kind of change", rack[1].repositories[0].files.length === 3, rack[1]);
+
+    const loops = kindsOfChange([
+        repo("acme/mcpg", ["internal/tagset.go", clearLoop("internal/tagset.go", "tags", "ts.tags", "tag")],
+            ["internal/rpc.go", clearLoop("internal/rpc.go", "fieldsToRemove", "data", "field")]),
+        repo("acme/raft", ["internal/raft.go", clearLoop("internal/raft.go", "toDelete", "r.leaderState.replState", "name")]),
+    ]);
+    check("kinds: the same edit under other names is one kind of change", sameJson(shown(loops), [
+        ["for _, field := range fieldsToRemove { delete(data, field) } → clear(fieldsToRemove)", ["acme/mcpg", "acme/raft"]],
+    ]), shown(loops));
+
+    const gemfile = (version) => `diff --git a/Gemfile b/Gemfile\n--- a/Gemfile\n+++ b/Gemfile\n@@ -3,1 +3,1 @@\n-gem "rack", "~> 3.1.0"\n` +
+        `+gem "rack", "~> ${version}"\n`;
+    const spans = kindsOfChange([
+        repo("acme/one", ["Gemfile", gemfile("3.2")], ["Gemfile.lock", rackLock("Gemfile.lock", "3.1.20", "3.2.9")]),
+        repo("acme/two", ["Gemfile.lock", rackLock("Gemfile.lock", "3.1.20", "3.2.9")], ["Gemfile", gemfile("3.2")]),
+        repo("acme/three", ["Gemfile.lock", rackLock("Gemfile.lock", "3.1.20", "3.2.9")]),
+        repo("acme/moved", ["src/a.rb", "diff --git a/src/a.rb b/lib/a.rb\nsimilarity index 100%\nrename from src/a.rb\nrename to lib/a.rb\n"]),
+    ]);
+    check("kinds: repositories that made the same change are one kind, whatever else they changed, each keeping all its files",
+        sameJson(shown(spans), [["rack 3.1.20 → 3.2.9", ["acme/one", "acme/two", "acme/three"]], [null, ["acme/moved"]]]) &&
+        spans[0].repositories[0].files.length === 2, shown(spans));
+    check("kinds: a repository whose files have no line edits comes last, with no label", spans.at(-1).label === null, spans.at(-1));
+
+    const checksum = (file, from, to) => rackLock(file, from, to) + `@@ -300,1 +300,1 @@\n-  rack (${from}) sha256=1fecc85e463ebc7a\n` +
+        `+  rack (${to}) sha256=8235c1d08f0c461b\n`;
+    const several = kindsOfChange([repo("acme/api", ["Gemfile.lock", checksum("Gemfile.lock", "3.2.8", "3.2.9")])]);
+    check("kinds: a lockfile's checksum line doesn't change how its version line names the change",
+        several[0]?.label === "rack 3.2.8 → 3.2.9", shown(several));
+    const only = kindsOfChange([repo("acme/api", ["NOTES", "diff --git a/NOTES b/NOTES\n--- a/NOTES\n+++ b/NOTES\n@@ -0,0 +1,1 @@\n+Moved to Rack 3\n"])]);
+    check("kinds: an edit that only adds lines is named by them", only[0]?.label === "+ Moved to Rack 3", shown(only));
+    const lock = (file, from, to) => `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -51,4 +51,4 @@\n     activesupport (7.2.2)\n` +
+        `-    addressable (${from})\n-      public_suffix (>= 2.0.2, < 7.0)\n+    addressable (${to})\n+      public_suffix (>= 2.0.2, < 8.0)\n     ast (2.4.3)\n`;
+    const twoLines = kindsOfChange([repo("acme/lms", ["Gemfile.lock", lock("Gemfile.lock", "2.8.7", "2.10.0")]),
+        repo("acme/samples", ["Gemfile.lock", lock("Gemfile.lock", "2.8.6", "2.10.0")])]);
+    check("kinds: an edit of several lines is named by the first line it replaced, the version generalized across repositories",
+        sameJson(shown(twoLines), [["addressable 2.8.x → 2.10.0", ["acme/lms", "acme/samples"]]]), shown(twoLines));
+    const single = (file, from, to) => `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -51,1 +51,1 @@\n` +
+        `-    addressable (${from})\n+    addressable (${to})\n`;
+    const moves = kindsOfChange([repo("acme/lms", ["Gemfile.lock", lock("Gemfile.lock", "2.8.7", "2.10.0")]),
+        repo("acme/hooks", ["Gemfile.lock", single("Gemfile.lock", "2.9.1", "2.10.0")])]);
+    check("kinds: moves to one version from several others are one kind", sameJson(shown(moves), [["addressable 2.x → 2.10.0", ["acme/lms", "acme/hooks"]]]),
+        shown(moves));
+    const go = (line, fixed) => `diff --git a/tls.go b/tls.go\n--- a/tls.go\n+++ b/tls.go\n@@ -9,1 +9,1 @@\n-\t${line}\n+\t${fixed}\n`;
+    const tls = kindsOfChange([
+        repo("acme/proxy", ["tls.go", go("InsecureSkipVerify: true,", "InsecureSkipVerify: false,")]),
+        repo("acme/hooks", ["tls.go", go("t.TLSClientConfig = &tls.Config{InsecureSkipVerify: true}", "t.TLSClientConfig = &tls.Config{InsecureSkipVerify: false}")]),
+    ]);
+    check("kinds: a short change reads as what it sets, so the same setting reads the same everywhere",
+        sameJson(shown(tls), [["InsecureSkipVerify true → false", ["acme/proxy", "acme/hooks"]]]), shown(tls));
+    const seed = kindsOfChange([repo("acme/raft", ["seed.go", "diff --git a/seed.go b/seed.go\n--- a/seed.go\n+++ b/seed.go\n@@ -9,2 +9,0 @@\n" +
+        "-\t// Seed the generator once.\n-\trand.Seed(newSeed())\n"])]);
+    check("kinds: a removal reads as its code, not the comment above it", seed[0]?.label === "− rand.Seed(newSeed())", shown(seed));
+    const code = kindsOfChange([repo("acme/api", ["lib/path.rb", "diff --git a/lib/path.rb b/lib/path.rb\n--- a/lib/path.rb\n" +
+        "+++ b/lib/path.rb\n@@ -4,1 +4,1 @@\n-    dn = URI.unescape(raw)\n+    dn = URI.decode_www_form_component(raw)\n"])]);
+    check("kinds: a change to code is named by the part of the line that changed",
+        code[0]?.label === "URI.unescape → URI.decode_www_form_component", shown(code));
+    const parser = kindsOfChange([repo("acme/ldap", ["lib/dn.rb", "diff --git a/lib/dn.rb b/lib/dn.rb\n--- a/lib/dn.rb\n+++ b/lib/dn.rb\n" +
+        "@@ -9,1 +9,1 @@\n-    @dn = URI.unescape(@uri.path.sub(/^\\//, \"\"))\n" +
+        "+    @dn = (defined?(URI::RFC2396_PARSER) ? URI::RFC2396_PARSER : URI::DEFAULT_PARSER).unescape(@uri.path.sub(/^\\//, \"\"))\n"])]);
+    check("kinds: and leaves out what both sides of the line share, as written",
+        parser[0]?.label === "URI.unescape → (defined?(URI::RFC2396_PARSER) ? URI::RFC2396_PARSER : URI::DEFAULT_PARSER).unescape", shown(parser));
+
 };
 
 // The terminal each platform opens for a session.

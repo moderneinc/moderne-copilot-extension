@@ -15,9 +15,6 @@
 // `mod agent close` the sessions recorded for a Copilot session whose folder there is gone, which is
 // how a deleted one leaves it.
 //
-// The canvas is canvas.html, served from a loopback server. It reads Moderne only through
-// `mod graphql` with the fixed queries below.
-//
 // stdout is Copilot's JSON-RPC channel, so this never prints. Logs go to stderr.
 import {
     closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, watch,
@@ -26,8 +23,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { CanvasError, createCanvas, joinSession } from "@github/copilot-sdk/extension";
-import { canvasViews, serveCanvas } from "./canvas-server.mjs";
+import { joinSession } from "@github/copilot-sdk/extension";
+import { changesetCanvas } from "./changeset-canvas.mjs";
 import { codeGraphCanvas } from "./code-graph.mjs";
 import { cliHome, failure, findMod, kill, log, spawnMod, wentWrong } from "./host.mjs";
 import { moderneSessions } from "./sessions.mjs";
@@ -40,156 +37,9 @@ const CLOSE_TIMEOUT_MS = 120_000;
 const SWEEP_MS = 3_600_000;
 const WARN_AFTER_FAILED_CLOSES = 3; // a close that fails this many sweeps in a row is said in the timeline
 const STOP_GRACE_MS = 3_000; // Copilot kills an extension 5 seconds after SIGTERM
-const CANVAS_PAGE = new URL("./canvas.html", import.meta.url);
 // What `mod agent close --json` answers when Moderne has the session closed: by it, before it, or never there.
 const CLOSED_RESULTS = ["CLOSED", "ALREADY_ENDED", "NOT_FOUND"];
 const NO_MOD = "Cannot find the Moderne CLI. Install mod, or put it on the PATH.";
-
-// What the canvas reads, and all it may read. ε is the Global Organization, whose changesets are
-// every changeset the user can see. Rows take the fields Moderne's Activity view does: exported
-// data tables, visualizations, and commit jobs with their tallies. Agents are read on the changeset
-// and on each one under it, since an agent can join several. Of each changeset's message board only
-// the count is read here. BOARD reads one board when the page opens it. Messages to agents are not
-// read: the Copilot session that sent one already shows it.
-// pullRequestStatus asks the SCM once per open pull request, so only PULL_REQUESTS reads it, for
-// one commit job when the page asks.
-const CHANGESET = `
-query ModerneChangeset($id: ID!) {
-  organization(id: "ε") {
-    changeset: changesets(first: 1, where: { id: { _eq: $id } }) {
-      edges {
-        organization { id name }
-        node {
-          ...Changeset
-          parent { __typename id name }
-          review { agents { ...Agent prompt } messageBoard { messages(first: 0) { count } } }
-        }
-      }
-    }
-    children: changesets(first: 50, where: { parent: { id: { _eq: $id } } },
-                         orderBy: [{ field: CREATED_AT, direction: DESC }]) {
-      count
-      edges {
-        organization { id name }
-        node {
-          ...Changeset
-          review { agents { ...Agent } messageBoard { messages(first: 0) { count } } }
-        }
-      }
-    }
-  }
-}
-
-fragment Agent on Agent {
-  id name tool status startedAt finishedAt seenAt
-  user { email username }
-  heartbeat {
-    receivedAt state stateDetail lastProgressAt model effort host
-    currentOperation { name command startedAt }
-  }
-  revisions { __typename }
-}
-
-fragment Changeset on OrganizationChangeset {
-  __typename id name createdAt lastUpdatedAt childCount
-  user { email username }
-  ... on OrganizationRecipeRunRunning { runningTotals: totals { timeSavings } }
-  ... on OrganizationRecipeRunFinished { totals { timeSavings } }
-  ... on OrganizationSearch { searchFinishedAt: finishedAt error }
-  commits(first: 5) {
-    count
-    edges {
-      node {
-        __typename id message
-        user { email username }
-        tally: repositories(first: 0) { count succeededCount noChangesCount failedCount }
-        results: repositories(first: 10, where: { status: { _eq: SUCCEEDED } }) {
-          edges { node { __typename repository { path } ... on RepositoryCommitSucceeded { resultLink } } }
-        }
-        ... on OrganizationCommitQueued { startedAt }
-        ... on OrganizationCommitRunning { startedAt }
-        ... on OrganizationCommitFinished { startedAt }
-        ... on OrganizationCommitCanceled { finishedAt }
-        ... on OrganizationCommitError { finishedAt errorMessage }
-      }
-    }
-  }
-  exports: dataTables(first: 10, where: { format: { _in: [CSV, XLSX] } }) {
-    edges {
-      node {
-        __typename
-        ... on DataTableQueued { id instanceName queuedAt user { email username } dataTable { name } }
-        ... on DataTableProcessing { id instanceName startedAt user { email username } dataTable { name } }
-        ... on DataTableFinished { id instanceName finishedAt user { email username } dataTable { name } }
-      }
-    }
-  }
-  visualizations(first: 10) {
-    edges {
-      node {
-        __typename
-        ... on VisualizationProcessing { id startedAt descriptor { displayName } user { email username } }
-        ... on VisualizationFinished { id startedAt descriptor { displayName } user { email username } }
-        ... on VisualizationError { id startedAt descriptor { displayName } user { email username } }
-      }
-    }
-  }
-}`;
-
-const PULL_REQUESTS = `
-query ModernePullRequests($id: ID!, $commit: ID!) {
-  organization(id: "ε") {
-    changesets(first: 1, where: { id: { _eq: $id } }) {
-      edges {
-        node {
-          commits(first: 1, where: { id: { _eq: $commit } }) {
-            edges {
-              node {
-                repositories(first: 15, where: { status: { _eq: SUCCEEDED } }) {
-                  edges {
-                    node {
-                      repository { path }
-                      ... on PullRequestCommitSucceeded { resultLink pullRequestStatus { ...PullRequest } }
-                      ... on ForkAndPullRequestCommitSucceeded { resultLink pullRequestStatus { ...PullRequest } }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}
-
-fragment PullRequest on PullRequestStatus { state mergeable buildState review { reviewDecision } }`;
-
-// One changeset's message board, read when the page opens it, 100 messages at a time.
-const BOARD = `
-query ModerneBoard($id: ID!, $after: String) {
-  organization(id: "ε") {
-    changesets(first: 1, where: { id: { _eq: $id } }) {
-      edges {
-        node {
-          id
-          review {
-            name
-            messageBoard {
-              topics
-              messages(first: 100, after: $after) {
-                count
-                pageInfo { hasNextPage endCursor }
-                edges { node { id topic postedAt message agent { id name tool } } }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-}`;
-const BOARD_PAGES = 10; // a board past 1,000 messages shows its first 1,000
 
 // The queries the moderne_attach tool's answer gives the agent, to read the changeset as the canvas
 // does. Copilot's web fetch refuses the canvas's loopback address, and the canvas's JSON is the page's.
@@ -236,8 +86,6 @@ const attached = new Map(); // changeset id -> { child, inbox, address: Promise<
 const pending = new Map(); // messageId from session.send -> path of the message's .taken.json
 const recent = []; // latest user.message ids, for one that arrives before session.send returns
 const reads = new Map(); // read key -> Promise of its answer, so one mod process serves every asker
-// Panels showing the same changeset share its server, so opening it again, from any panel, answers with the same URL.
-const changesetViews = canvasViews((id) => serveCanvas(`changeset ${id}`, (request) => respond(request, id)));
 const failedCloses = new Map(); // session address -> closes that failed in a row, in this process
 let sweeping = false;
 let stopping = false;
@@ -246,7 +94,9 @@ let stopping = false;
 const unboxer = unbox(() => session);
 const sessionStarter = moderneSessions(() => session);
 
-// The input of both the moderne_attach tool and the moderne-changeset canvas.
+const changesetView = changesetCanvas({ read, webAddress, changesetIdOf, notAChangesetId, getSession: () => session });
+
+// The input of the moderne_attach tool.
 const CHANGESET_INPUT = {
     type: "object",
     properties: {
@@ -262,14 +112,7 @@ const session = await joinSession({
         parameters: CHANGESET_INPUT,
         handler: (args) => attach(args?.changeset),
     }, unboxer.tool, sessionStarter.tool],
-    canvases: [createCanvas({
-        id: "moderne-changeset",
-        displayName: "Moderne changeset",
-        description: "A Moderne changeset, the changesets under it, the agents working on each and their message boards, read live.",
-        inputSchema: CHANGESET_INPUT,
-        open: openCanvas,
-        onClose: ({ instanceId }) => changesetViews.close(instanceId),
-    }), codeGraphCanvas(log, { getSession: () => session, launchOf, startSession: sessionStarter.start }), unboxer.canvas],
+    canvases: [changesetView, codeGraphCanvas(log, { getSession: () => session, launchOf, startSession: sessionStarter.start }), unboxer.canvas],
 });
 
 session.on("user.message", (event) => {
@@ -652,10 +495,18 @@ async function attach(changeset) {
     } catch (e) {
         return failure(`Couldn't attach to changeset ${id}`, e.message || String(e));
     }
-    return `Attached to changeset ${id} as ${address}.\n` +
-        "Messages to this address arrive here as user messages. When you message another session with " +
-        "`mod agent send`, name this address so it can answer.\n\n" + howToRead(id);
+    return `Attached to changeset ${id}. Tell the user only that you are following it, and that you can say what ` +
+        "has been done or change its course.\n" + SUPERVISOR + "\n\nWhat follows is for you, not the user.\n\n" +
+        `This session's address is ${address}. Messages to it arrive here as user messages. To steer a session that is ` +
+        "still running, message it with `mod agent send`, and name this address so it can answer. A session that has " +
+        "ended can't answer: the changeset holds what it did.\n\n" + howToRead(id);
 }
+
+// Who the user is to the work, and so what an answer about it holds.
+const SUPERVISOR = "The user supervises this changeset's work and steers it. When they ask what has been done, answer about " +
+    "the work: what changed and where, what was found, what failed, and what is left. Read that from the changeset. Leave " +
+    "out how you found it, such as the sessions on it, their addresses, the commands you ran and what was refused, unless " +
+    "the user asks how or it changes the answer.";
 
 // How the agent reads the changeset, its children and their message boards with mod graphql.
 function howToRead(id) {
@@ -670,6 +521,9 @@ function howToRead(id) {
         "time. `-f after=<endCursor>` reads the next 100. `-F where='{\"topic\": {\"_startsWith\": \"<topic>\"}}'` " +
         "reads one topic and the topics under it.",
         command("-f id=<changeset id>", READ_BOARD),
+        "What a recipe run changed or found is in its data tables. `mod study moderne://changeset/<run id> " +
+        "--data-table <name> --sql \"<DuckDB SQL over data_table>\"` queries one, such as SourcesFileResults, which lists " +
+        "every file the run changed. The moderne-changesets skill says more.",
         "An agent's prompt says what it was asked to do. " +
         "`mod graphql '{ __type(name: \"OrganizationChangeset\") { fields { name description } } }'` " +
         "lists a type's other fields.",
@@ -782,81 +636,25 @@ function stop(child) {
     });
 }
 
-// The canvas shows one changeset, named by its input.
-async function openCanvas({ instanceId, input }) {
-    const id = changesetIdOf(input?.changeset);
-    if (!id) {
-        throw new CanvasError("invalid_changeset", notAChangesetId(input?.changeset));
-    }
-    return { url: await changesetViews.show(instanceId, id), title: `Changeset ${id}` };
-}
-
-// The page only reads.
-async function respond({ req, url, route, send }, id) {
-    if (req.method !== "GET") {
-        return false;
-    }
-    const sendJson = (value) => send(200, "application/json", JSON.stringify(value));
-    if (route === "") {
-        return send(200, "text/html; charset=utf-8", readFileSync(CANVAS_PAGE));
-    }
-    if (route === "changeset") {
-        const answer = await read(`changeset ${id}`, CHANGESET, { id });
-        // The address this Copilot session attached as, so the page can tell it from other watchers.
-        const own = recordedSession(id);
-        return sendJson({ changeset: id, self: own ? `${id}/${own}` : null, ...answer });
-    }
-    if (route === "pulls") {
-        // The changeset that holds the commit job: this one or one under it.
-        const changeset = changesetIdOf(url.searchParams.get("changeset"));
-        const commit = url.searchParams.get("commit") ?? "";
-        if (!changeset || !/^[\w-]{1,64}$/.test(commit)) {
-            return send(400, "text/plain", "Bad request");
-        }
-        return sendJson(await read(`pulls ${changeset} ${commit}`, PULL_REQUESTS, { id: changeset, commit }));
-    }
-    if (route === "board") {
-        // This changeset's board or the board of one under it.
-        const changeset = changesetIdOf(url.searchParams.get("changeset"));
-        if (!changeset) {
-            return send(400, "text/plain", "Bad request");
-        }
-        return sendJson(await readBoard(changeset));
-    }
-    return false;
-}
-
-// Reads a board a page at a time, up to BOARD_PAGES, into one answer shaped like the first page's.
-// The pages are shared with other reads in flight, so the answer is a copy.
-async function readBoard(id) {
-    const messagesOf = (answer) => answer.data?.organization?.changesets?.edges?.[0]?.node?.review?.messageBoard?.messages;
-    let whole = null;
-    let after = null;
-    for (let page = 0; page < BOARD_PAGES; page++) {
-        const answer = await read(`board ${id} ${after ?? ""}`, BOARD, after ? { id, after } : { id });
-        const messages = messagesOf(answer);
-        if (!whole) {
-            whole = structuredClone(answer);
-        } else if (messages) {
-            messagesOf(whole).edges.push(...messages.edges);
-        }
-        if (answer.error) {
-            whole.error = answer.error;
-        }
-        if (answer.error || !messages?.pageInfo?.hasNextPage) {
-            break;
-        }
-        after = messages.pageInfo.endCursor;
-    }
-    return whole;
-}
-
 // One mod process per question: the panels and the refresh button asking while it runs share it.
 function read(key, query, variables) {
     if (!reads.has(key)) {
         reads.set(key, graphql(query, variables).finally(() => reads.delete(key)));
     }
     return reads.get(key);
+}
+
+// The address of the Moderne the CLI uses, for the canvas's links to it. Asked once, and again after an ask that failed.
+let web = null;
+function webAddress() {
+    web ??= new Promise((resolve) => runMod(["config", "moderne", "show"], undefined, READ_TIMEOUT_MS, (run) => {
+        const address = run.code === 0 ? /directed to (https?:\/\/\S+)/.exec(run.out)?.[1]?.replace(/[.,/]$/, "") ?? null : null;
+        if (!address) {
+            web = null;
+        }
+        resolve(address);
+    }));
+    return web;
 }
 
 // Runs `mod graphql` with the query on stdin. Answers with the data Moderne returned and, when the

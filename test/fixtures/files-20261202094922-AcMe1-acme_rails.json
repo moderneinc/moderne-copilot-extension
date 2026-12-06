@@ -1,0 +1,35 @@
+{
+ "data": {
+  "organization": {
+   "changesets": {
+    "edges": [
+     {
+      "node": {
+       "repositories": {
+        "edges": [
+         {
+          "node": {
+           "results": {
+            "count": 1,
+            "edges": [
+             {
+              "node": {
+               "path": "Gemfile.lock",
+               "diff": {
+                "diff": "diff --git a/Gemfile.lock b/Gemfile.lock\nindex fd725c4..9119a49 100644\n--- a/Gemfile.lock\n+++ b/Gemfile.lock\n@@ -121,7 +121,7 @@ \n     puma (7.1.0)\n       nio4r (~> 2.0)\n     racc (1.8.1)\n-    rack (3.2.8)\n+    rack (3.2.9)\n     rack-test (2.2.0)\n       rack (>= 1.3)\n"
+               }
+              }
+             }
+            ]
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    ]
+   }
+  }
+ }
+}

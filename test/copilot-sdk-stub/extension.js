@@ -11,6 +11,7 @@
 //   ELICIT=<json>       the host shows dialogs, and answers each session.ui.elicitation with the next of these
 //                       results in turn, such as {"action":"accept","content":{...}}; past the last, it cancels
 //   STUB_MCP_FAIL=1     session.rpc.mcp's restartServer and startServer reject
+//   STUB_ATTACH_FAIL=1  session.rpc.extensions.sendAttachmentsToMessage rejects, as a host without composer pills might
 import { appendFileSync } from "node:fs";
 
 const record = (o) => appendFileSync(process.env.HARNESS_OUT, JSON.stringify({ t: Date.now(), pid: process.pid, ...o }) + "\n");
@@ -22,8 +23,12 @@ export class CanvasError extends Error {
     }
 }
 
+// As the SDK does: the actions' handlers stay here, and only their name, description and input schema are declared.
 export function createCanvas({ open, onClose, actions, ...declaration }) {
-    return { declaration, open, onClose };
+    return {
+        declaration: actions ? { ...declaration, actions: actions.map(({ handler, ...action }) => action) } : declaration,
+        open, onClose, actions: actions ?? [],
+    };
 }
 
 export async function joinSession(config = {}) {
@@ -57,6 +62,15 @@ export async function joinSession(config = {}) {
                 }
                 record({ kind: `mcp.${method}`, serverName, url: config?.url ?? null });
             }])),
+            // As the host does: what an extension pushes waits in the chat box as a pill for the user's next message.
+            extensions: {
+                async sendAttachmentsToMessage(params) {
+                    if (process.env.STUB_ATTACH_FAIL) {
+                        throw new Error("fake: no composer here");
+                    }
+                    record({ kind: "attachments", params });
+                },
+            },
             canvas: {
                 // As the host does: it asks the canvas that declared the id to open, and shows what it answers.
                 async open({ canvasId, instanceId, input }) {
@@ -99,8 +113,9 @@ export async function joinSession(config = {}) {
         canvases: (config.canvases || []).map((c) => c.declaration),
         configKeys: Object.keys(config),
     });
-    // CANVAS_OPS: array of { open: { instanceId, input } } or { close: { instanceId } }, in order. An op's canvas
-    // names the canvas by id; the first canvas is the default.
+    // CANVAS_OPS: array of { open: { instanceId, input } }, { close: { instanceId } } or { action: { instanceId,
+    // actionName, input } }, as invoke_canvas_action calls one, in order. An op's canvas names the canvas by id; the
+    // first canvas is the default.
     if (process.env.CANVAS_OPS) {
         setTimeout(async () => {
             for (const op of JSON.parse(process.env.CANVAS_OPS)) {
@@ -113,6 +128,11 @@ export async function joinSession(config = {}) {
                     if (op.open) {
                         const result = await canvas.open({ sessionId: "harness", extensionId: "user:moderne", canvasId: canvas.declaration.id, ...op.open });
                         record({ kind: "canvas.open", op: op.open, result });
+                    } else if (op.action) {
+                        const action = canvas.actions.find((a) => a.name === op.action.actionName);
+                        const result = await action.handler({ sessionId: "harness", extensionId: "user:moderne", canvasId: canvas.declaration.id,
+                            input: {}, session: { workingDirectory: process.cwd() }, ...op.action });
+                        record({ kind: "canvas.action", op: op.action, result });
                     } else {
                         await canvas.onClose?.({ sessionId: "harness", extensionId: "user:moderne", canvasId: canvas.declaration.id, ...op.close });
                         record({ kind: "canvas.close", op: op.close });

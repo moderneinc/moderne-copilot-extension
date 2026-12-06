@@ -1,0 +1,68 @@
+{
+ "data": {
+  "organization": {
+   "changesets": {
+    "edges": [
+     {
+      "node": {
+       "__typename": "OrganizationRecipeRunFinished",
+       "repositories": {
+        "count": 5,
+        "edges": [
+         {
+          "node": {
+           "repository": {
+            "origin": "github.com",
+            "path": "acme/hooks",
+            "branch": "main"
+           },
+           "results": {
+            "count": 1
+           }
+          }
+         },
+         {
+          "node": {
+           "repository": {
+            "origin": "github.com",
+            "path": "acme/lms",
+            "branch": "master"
+           },
+           "results": {
+            "count": 2
+           }
+          }
+         },
+         {
+          "node": {
+           "repository": {
+            "origin": "github.com",
+            "path": "acme/rails",
+            "branch": "main"
+           },
+           "results": {
+            "count": 1
+           }
+          }
+         },
+         {
+          "node": {
+           "repository": {
+            "origin": "github.com",
+            "path": "acme/linter",
+            "branch": "main"
+           },
+           "results": {
+            "count": 1
+           }
+          }
+         }
+        ]
+       }
+      }
+     }
+    ]
+   }
+  }
+ }
+}

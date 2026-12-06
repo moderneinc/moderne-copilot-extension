@@ -52,8 +52,9 @@ if (args[0] === "copilot" && args[1] === "chat") {
 }
 
 // `mod graphql -f name=value ... -`: answers from FAKE_GRAPHQL_DIR/<id>.json (the changeset query),
-// FAKE_GRAPHQL_DIR/pulls-<commit>.json, or FAKE_GRAPHQL_DIR/board-<id>-<after, or first>.json (a board's
-// page), after FAKE_GRAPHQL_DELAY_MS. FAKE_GRAPHQL_FAIL=1 answers with an error.
+// FAKE_GRAPHQL_DIR/repositories-<id>.json (the repositories a peek lists) or FAKE_GRAPHQL_DIR/files-<id>-<path, its
+// slashes made underscores>.json (one repository's files, for a run's diffs or a search's matches), after
+// FAKE_GRAPHQL_DELAY_MS. FAKE_GRAPHQL_FAIL=1 answers with an error.
 if (args[0] === "graphql") {
     const vars = {};
     for (let i = 1; i < args.length; i++) {
@@ -68,8 +69,8 @@ if (args[0] === "graphql") {
         if (query.includes("currentUser")) {
             return currentUser();
         }
-        const kind = query.includes("ModernePullRequests") ? "pulls" : query.includes("ModerneChangeset") ? "changeset"
-            : query.includes("ModerneBoard") ? "board" : "other";
+        const kind = query.includes("ModerneChangeset") ? "changeset" : query.includes("ModerneRepositories") ? "repositories"
+            : query.includes("ModerneFiles") ? "files" : query.includes("ModerneMatches") ? "matches" : "other";
         log(`graphql begin ${kind} ${JSON.stringify(vars)}`);
         setTimeout(() => {
             if (process.env.FAKE_GRAPHQL_FAIL) {
@@ -78,7 +79,8 @@ if (args[0] === "graphql") {
                 log(`graphql end ${kind} failed`);
                 process.exit(1);
             }
-            const name = kind === "pulls" ? `pulls-${vars.commit}.json` : kind === "board" ? `board-${vars.id}-${vars.after || "first"}.json` : `${vars.id}.json`;
+            const name = kind === "repositories" ? `repositories-${vars.id}.json`
+                : kind === "files" || kind === "matches" ? `files-${vars.id}-${String(vars.path).replaceAll("/", "_")}.json` : `${vars.id}.json`;
             const file = path.join(process.env.FAKE_GRAPHQL_DIR || __dirname, name);
             let body;
             try {
