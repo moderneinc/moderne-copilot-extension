@@ -80,11 +80,11 @@
   #fields { display: flex; flex-direction: column; gap: 12px; }
   #fields:empty { display: none; }
   label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; line-height: 16px; color: var(--muted); }
-  input {
+  input, select {
     font: inherit; font-size: 14px; color: var(--text); background: transparent;
     border: 1px solid var(--u-line); border-radius: 6px; padding: 6px 8px;
   }
-  input:focus { outline: 2px solid var(--u-action); outline-offset: -1px; border-color: transparent; }
+  input:focus, select:focus { outline: 2px solid var(--u-action); outline-offset: -1px; border-color: transparent; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
   button {
     font: inherit; font-weight: 500; border-radius: 6px; padding: 6px 12px; cursor: pointer;
@@ -180,13 +180,18 @@ function showQuestion(question) {
   for (const field of question.fields ?? []) {
     const label = document.createElement("label");
     label.textContent = field.label;
-    const input = document.createElement("input");
+    // A field with options picks one of them. Any other is typed.
+    const input = document.createElement(field.options ? "select" : "input");
     input.name = field.id;
     input.required = true;
-    input.spellcheck = false;
-    input.autocapitalize = "off";
-    if (field.example) {
-      input.placeholder = field.example;
+    if (field.options) {
+      input.append(...field.options.map(({ id, title }) => Object.assign(document.createElement("option"), { value: id, textContent: title })));
+    } else {
+      input.spellcheck = false;
+      input.autocapitalize = "off";
+      if (field.example) {
+        input.placeholder = field.example;
+      }
     }
     input.value = field.value ?? "";
     label.append(input);
@@ -207,11 +212,11 @@ function showQuestion(question) {
     event.preventDefault();
     send(question, choices[0].id);
   };
-  $("fields").querySelector("input")?.focus();
+  $("fields").querySelector("input, select")?.focus();
 }
 
 async function send(question, choice) {
-  const values = Object.fromEntries([...$("fields").querySelectorAll("input")].map((input) => [input.name, input.value.trim()]));
+  const values = Object.fromEntries([...$("fields").querySelectorAll("input, select")].map((input) => [input.name, input.value.trim()]));
   await fetch("answer", {
     method: "POST",
     headers: { "Content-Type": "application/json" },

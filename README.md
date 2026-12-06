@@ -44,7 +44,7 @@ Copilot CLI loads extensions only with experimental features on. Start it with `
 
 ## How setup works
 
-The user gives one of two things, in a dialog or in the canvas. Copilot never sees either.
+The user picks a Moderne, in a dialog or in the canvas. The list has each Moderne the Moderne CLI has a profile for, with the active profile's first, and a new connection. A new connection takes one of two things, which Copilot never sees:
 
 - A Code Genome Project token, which Moderne gives a new customer. It starts with `cgp_`. The Code Genome Project starts the customer's Moderne the first time, which takes a few minutes. After that it finds the one they have.
 - The address of a Moderne the user has, such as `acme.moderne.io`.
@@ -54,7 +54,7 @@ Then the extension:
 1. Uses the `mod` on this machine, or installs the Moderne CLI from the user's Moderne.
 2. Signs the CLI in, unless its sign-in works already. The CLI opens the sign-in page in the browser. A Moderne that the Code Genome Project starts signs people in with their GitHub account.
 3. Asks which GitHub organization to build, or whether to add another one. A Moderne that keeps no LSTs from this machine, such as a hosted one, stops here.
-4. Builds the organization in the background with `mod publish ~/moderne/<name> --sync-csv github://github.com/<org> --organization <org> --code-graph`. It clones, builds and publishes one repository at a time while the code graph canvas draws it.
+4. Builds the organization in the background with `mod publish ~/moderne/<host> --sync-csv github://github.com/<org> --organization <org> --code-graph`. It clones, builds and publishes one repository at a time while the code graph canvas draws it.
 5. When the build ends, offers to open Moderne and to start a session, such as "Fix vulnerable dependencies".
 
 Copilot gets a message as each step finishes, so it can tell the user what is happening.
@@ -69,13 +69,13 @@ With `every`, such as `6h`, the session repeats through Copilot CLI's `/every`. 
 
 - A Moderne CLI with profiles gets a profile for this Moderne, which becomes the active one. An older CLI that points at another Moderne is switched only after the user agrees.
 - In Copilot's `mcp-config.json`, the hosted Moderne MCP server is pointed at the same Moderne with the CLI's token. If there is none, one named `moderne-saas` is added. Other servers stay as they are.
-- Under the Moderne CLI's home, `~/.moderne/cli` or `MODERNE_CLI_HOME`:
-  - `dx/<name>.json` records each Moderne. Only its owner can read it.
-  - `dx/<name>-install.log` has the output of the setup commands.
-  - `agent/started/<changeset>/` has each session's prompt and script.
-- Builds run in a working set, `~/moderne/<name>`.
+- Builds run in a working set, `~/moderne/<host>`, with a dash for each dot and colon of the Moderne's host. What `mod` writes under its `.moderne` folder says which organization it built last and whether a build is still running.
+- The output of the setup commands and of each build goes to `moderne-unbox/<host>-install.log` and `-publish.log` in the system's temporary folder. Only their owner can read that folder.
+- Under the Moderne CLI's home, `~/.moderne/cli` or `MODERNE_CLI_HOME`, `agent/started/<changeset>/` has each session's prompt and script.
 
-Tokens never reach the agent or the logs. The extension drops the Code Genome Project token once the Moderne is ready.
+The extension keeps no record of its own about a Moderne. The CLI's profiles say which Modernes there are. Files that earlier versions kept under the CLI home's `dx` folder are removed when the extension starts.
+
+Tokens never reach the agent or the logs. The Code Genome Project token stays in the extension's memory until the Moderne is ready, and is never written down.
 
 ## Development
 

@@ -10,11 +10,11 @@ Moderne is what `mod copilot chat` sessions drive to change code across many rep
 ## Start it
 
 1. Call `moderne_unbox`. Pass `organization` only if the user named it. The tool asks for anything missing itself.
-2. The tool's first question takes either a Code Genome Project token or the address of a Moderne the user already has, such as `acme.moderne.io`. A new customer gives the token. An existing customer gives their Moderne's address. Tell the user they can give either. The tool asks in a dialog, or in the canvas where there are no dialogs.
+2. The tool's first question asks which Moderne. It lists each Moderne the Moderne CLI has a profile for, and a new connection. A new connection takes either a Code Genome Project token or the URL of a Moderne the user already has, such as `acme.moderne.io`. A new customer gives the token. An existing customer gives their Moderne's URL. Tell the user they can give either. Where the CLI has no profile for a Moderne, the tool asks for the token or address at once. It asks in a dialog, or in the canvas where there are no dialogs.
 3. Never ask for the token in the conversation, so it never passes through you. If the user pastes it anyway, don't repeat it. Call the tool and let it ask.
 4. Relay what the tool answers. A failure says what to do, so pass it on as it is worded. If the Code Genome Project can't start a Moderne for the user, the failure says why and what to ask Moderne.
 
-The token tells Moderne which Moderne is the user's. An address names it. Once the Moderne CLI on this machine is signed in to it, the canvas asks about the organization. What it asks depends on what Moderne's store has:
+The token tells Moderne which Moderne is the user's. An address or a profile names it. Once the Moderne CLI on this machine is signed in to it, the canvas asks about the organization. What it asks depends on what Moderne's store has:
 
 - **LSTs already.** The canvas says which GitHub organizations they come from, such as `github.com/github`. Then it asks whether to add another.
 - **No LSTs yet.** The canvas asks which GitHub organization to build.
@@ -24,13 +24,13 @@ If the user picks Not now, nothing builds. The Moderne CLI is still set up for i
 
 ## Add another organization
 
-Call `moderne_unbox` again when the user wants another GitHub organization in their Moderne. Pass `organization` if they named it.
+Call `moderne_unbox` again when the user wants another GitHub organization in their Moderne, or wants to use another Moderne, such as `app.moderne.io`. Pass `organization` if they named it.
 
-Once the Moderne CLI on this machine is signed in to a Moderne the tool unboxed, the tool doesn't ask for the token again. It asks which organization to add, in a dialog where there is one. Then it starts its build. Decline or Cancel in the dialog adds none. Every organization builds in the same folder, `~/moderne/<name>`.
+The user picks the Moderne's profile in the first question. A profile signed in to it needs no token. The tool asks which organization to add, in a dialog where there is one. Then it starts its build. Decline or Cancel in the dialog adds none. Every organization of a Moderne builds in the same folder, `~/moderne/<host>`. A Moderne that keeps no LSTs from this machine builds nothing. Its profile becomes the active one, and Copilot's Moderne MCP server points at it.
 
 If the CLI's sign-in no longer works, the tool says so. The CLI signs in again, as below. Then the canvas asks about the organization.
 
-One build runs at a time. If one is still running, the tool says so. Wait for its message, then call the tool again.
+One build runs at a time in a Moderne's folder. If one is still running there, the tool says so. Wait for its message, then call the tool again.
 
 ## While it comes up
 
@@ -38,7 +38,7 @@ The tool returns once the user has given the token or the address. For an addres
 
 1. The Moderne CLI on this machine needs the user to sign in. The CLI opens the sign-in page in their browser. The canvas says "Sign in with your browser" and has a button that opens the page, in case no browser opened. An older CLI uses a code instead. Then the canvas shows the code, and the user enters it on that page. Ask the user to sign in, as the message says. The CLI waits up to 10 minutes. The sign-in makes a personal access token in the user's name, named after this machine, which replaces one an earlier sign-in here made. The CLI keeps it, so this comes only when the CLI has no sign-in to Moderne that works.
 2. Moderne is up. The Moderne CLI on this machine uses it. If this machine had `mod`, the extension used that one. Otherwise it installed the CLI with `curl -fsSL <address>/cli | bash`. The message says which. It also says what Moderne's store has. The canvas asks about the organization. Tell the user to answer it there.
-3. The build started: `mod publish ~/moderne/<name> --sync-csv github://github.com/<org> --organization <org> --code-graph`, on this machine. Moderne keeps the other organizations it has, and `--organization` builds only this one. The `moderne-code-graph` canvas draws it as it parses. It takes about a minute for each repository.
+3. The build started: `mod publish ~/moderne/<host> --sync-csv github://github.com/<org> --organization <org> --code-graph`, on this machine. Moderne keeps the other organizations it has, and `--organization` builds only this one. The `moderne-code-graph` canvas draws it as it parses. It takes about a minute for each repository.
 4. The build finished, with how many LSTs were published and how many failed.
 
 If the user picks Not now, a message says so. No build follows.
@@ -70,7 +70,7 @@ The code graph canvas offers to open Moderne in the browser. It also offers a fe
 
 When the user asks for a Moderne session, call `moderne_start_session` with the goal in their words. That includes a session that repeats or keeps watching, such as "watch for vulnerabilities every 6 hours". Pass `every` for it, such as `6h`. Never use Copilot's own child sessions or scheduled tasks for a Moderne session.
 
-The tool starts `mod copilot chat` on this machine in a terminal of its own, so the session is Moderne's and keeps running. Its first pass runs at once. A session with `every` then repeats on that interval. It uses the working set and the CLI profile of the Moderne this machine unboxed. Pass `workingSet` when the user names another folder.
+The tool starts `mod copilot chat` on this machine in a terminal of its own, so the session is Moderne's and keeps running. Its first pass runs at once. A session with `every` then repeats on that interval. It uses the working set and the CLI profile of the Moderne the CLI's active profile uses, where the tool built. Pass `moderne`, a profile's name, for another Moderne, or `workingSet` when the user names another folder.
 
 Relay what the tool answers. It says where the session runs. It names the changeset the session's passes fill, and opens the `moderne-changeset` canvas on it. The first time, it also says how to watch the session in the Copilot app. Give the user those steps once.
 

@@ -1,18 +1,24 @@
 // The moderne_unbox tool and the moderne-unbox canvas. README.md's "How setup works" walks through the steps.
 //
-// Called again once the CLI is signed in to a Moderne this machine unboxed, the tool needs no token and no CGP. It
-// asks which organization to add and builds it with the CLI's own token, in the same working set, since --sync-csv
-// clones and deletes one repository at a time.
+// It first asks which Moderne to use: one the Moderne CLI has a profile for, or another, by a Code Genome Project
+// token or an address. A Moderne the CLI is signed in to needs no token and no CGP. The tool asks which organization
+// to add and builds it with the CLI's own token, in that Moderne's working set, since --sync-csv clones and deletes one
+// repository at a time.
 //
-// The CGP token is only for CGP and never reaches the agent. It is kept in the launch's file, which only its owner
-// can read, until the DX is ready. People sign in to a DX that CGP starts now with their GitHub account. One it
-// started before has an admin user, whose password stays in that file and the canvases.
+// The extension keeps no files of its own about a Moderne. The CLI's profiles say which Modernes there are, and the
+// working set's .moderne folder, which mod writes, says what was built there and whether a build is still running. The
+// logs of the CLI's setup and of a build go to the system's temporary folder.
+//
+// The CGP token is only for CGP and never reaches the agent. It stays in this process until the DX is ready. People
+// sign in to a DX that CGP starts now with their GitHub account. One it started before has an admin user, whose
+// password stays in this process and the canvases.
 //
 // The canvas is served like the others, by canvas-server.mjs. It answers GET, and POST only for the user's answers,
 // from its own page.
 import { spawn } from "node:child_process";
-import { appendFileSync, chmodSync, closeSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync,
+    writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createCanvas } from "@github/copilot-sdk/extension";
 import { canvasViews, serveCanvas } from "./canvas-server.mjs";
@@ -54,9 +60,17 @@ const NEXT = "The moderne-unbox canvas shows each step. You get a message as eac
     "needs to do something in the canvas. Tell the user what is happening. Don't wait in a loop.";
 
 const cgpUrl = () => (process.env.MODERNE_DX_CGP_URL || "https://api.codegenomeproject.org").replace(/\/+$/, "");
-const launchesDir = () => join(cliHome(), "dx");
-const fileOf = (name) => join(launchesDir(), `${name}.json`);
-const logOf = (record, what) => join(launchesDir(), `${record.name}-${what}.log`);
+// A Moderne's working set, where its organizations are built: ~/moderne/<its host, with a dash for each dot and colon>.
+const workingSetOf = (host) => join(homedir(), "moderne", nameOf(host));
+// The log of one of a Moderne's steps, "install" or "publish", in a folder of the temporary folder only its owner reads.
+function logOf(record, what) {
+    const dir = join(tmpdir(), "moderne-unbox");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    return join(dir, `${nameOf(record.host)}-${what}.log`);
+}
+// How long a build that hasn't ended may write nothing before it counts as stopped. A Gradle project's prebuild can
+// run that long between the lines it writes.
+const BUILD_QUIET_MS = 30 * 60_000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // " It said: <text>", or nothing where there is no text.
 const itSaid = (text) => (text ? ` It said: ${text}` : "");
@@ -76,6 +90,7 @@ class UnboxError extends Error {
  */
 export function unbox(session) {
     let launch = null; // this session's launch: its record, and what the page shows
+    const builds = new Map(); // working set -> the build this process started there and is still running
     // Every panel shows the one launch, so they share one server.
     const views = canvasViews(() => serveCanvas("the unbox canvas", respond));
 
@@ -141,10 +156,11 @@ export function unbox(session) {
 
     // Asks in the canvas, which this opens. With `dialog`, it asks in the host's dialog instead where there is one.
     // Only the tool's own questions use it, since the Copilot app can leave a dialog asked after the tool returned
-    // unseen. `fields` are text inputs the user fills, with `value` filled in already, and `choices` the buttons
-    // they pick from. In a dialog every field is required, since Accept picks the first choice and Decline or Cancel
-    // dismisses it. `message` replaces the dialog's headline and text, and `note` says what was wrong with the last
-    // answer. Answers with { field: value } and the choice's id, or null when they dismiss it.
+    // unseen. `fields` are what the user fills in, with `value` filled in already: a text input, or a list to pick one
+    // from where the field has `options`, each { id, title }. `choices` are the buttons they pick from. In a dialog every
+    // field is required, since Accept picks the first choice and Decline or Cancel dismisses it. `message` replaces the
+    // dialog's headline and text, and `note` says what was wrong with the last answer. Answers with { field: value }
+    // and the choice's id, or null when they dismiss it.
     async function ask(question, { dialog = false } = {}) {
         if (dialog && elicits()) {
             const properties = {};
@@ -153,8 +169,8 @@ export function unbox(session) {
                     type: "string",
                     title: field.label,
                     description: field.description,
+                    ...(field.options ? { oneOf: field.options.map(({ id, title }) => ({ const: id, title })) } : { minLength: 1 }),
                     ...(field.value ? { default: field.value } : {}),
-                    minLength: 1,
                 };
             }
             const message = question.message ?? `${question.headline}\n\n${question.text}`;
@@ -186,7 +202,8 @@ export function unbox(session) {
         }
         const values = {};
         for (const field of question.fields ?? []) {
-            values[field.id] = String(body.values?.[field.id] ?? "");
+            const value = String(body.values?.[field.id] ?? "");
+            values[field.id] = !field.options || field.options.some((o) => o.id === value) ? value : "";
         }
         if (question.choices) {
             values.choice = question.choices.some((c) => c.id === body.choice) ? body.choice : null;
@@ -219,11 +236,12 @@ export function unbox(session) {
 
     const tool = {
         name: "moderne_unbox",
-        description: "Set up Moderne for a GitHub organization. It finds the user's Moderne from their Code Genome Project " +
-            "token, or from the address of a Moderne they have. It sets up the Moderne CLI for it, and builds the " +
-            "organization's LSTs on this machine. Call it again to add another GitHub organization to that Moderne. It asks " +
-            "the user for the token or address and for the organization itself, so never ask for the token in the " +
-            "conversation. The moderne-unbox canvas shows Moderne being set up. You get a message as each step finishes.",
+        description: "Set up Moderne for a GitHub organization. The user picks a Moderne the Moderne CLI has a profile " +
+            "for, or sets up a new connection with their Code Genome Project token or a Moderne URL. It sets up the " +
+            "Moderne CLI for it, and builds the organization's LSTs on this machine. Call it again to add another GitHub organization, or to " +
+            "use another Moderne. It asks the user which Moderne, for any token or address, and for the organization " +
+            "itself, so never ask for the token in the conversation. The moderne-unbox canvas shows Moderne being set " +
+            "up. You get a message as each step finishes.",
         parameters: {
             type: "object",
             properties: {
@@ -253,25 +271,56 @@ export function unbox(session) {
             return failure("Couldn't unbox Moderne", `"${given}" is not the name of a GitHub organization, such as spring-petclinic.`);
         }
         launch = newLaunch();
-        const known = await signedIn().catch((e) => {
-            log(`could not tell which Moderne the CLI is signed in to: ${e.stack || e}`);
-            return null;
+        const known = await knownModernes().catch((e) => {
+            log(`could not list the Moderne CLI's profiles: ${e.stack || e}`);
+            return { modernes: [], profiles: null };
         });
-        if (building(known?.record)) {
-            return endWhileBuilding(known.record);
-        }
-        const work = known ? () => addAgain(known, given) : () => unboxNow(given);
+        const work = () => choose(known, given);
         if (elicits()) {
             return await work();
         }
         // With no dialogs, the canvas asks. The tool can't wait that long, so the rest happens as the user answers.
         work().then((said) => tell(typeof said === "string" ? said : said.textResultForLlm),
             (e) => log(`could not unbox: ${e.stack || e}`));
-        return known
-            ? `The moderne-unbox canvas asks the user which GitHub organization to add to Moderne at ${known.record.url}. ` +
-              "Tell them to answer it there. You get a message once the build starts."
+        return known.modernes.length
+            ? "The moderne-unbox canvas asks the user which Moderne to set up: one the Moderne CLI has a profile for, or " +
+              "a new connection. Tell them to answer it there. You get a message once they answer."
             : "The moderne-unbox canvas is open and asks the user for their Code Genome Project token. Tell them to answer " +
               "it there. You get a message once they answer.";
+    }
+
+    // Asks which Moderne, where the CLI has a profile for any, and goes on with the one the user picks. A new connection
+    // asks for a token or an address.
+    async function choose({ modernes, profiles }, given) {
+        if (!modernes.length) {
+            return unboxNow(given);
+        }
+        const picked = await askModerne(modernes);
+        if (picked === null) {
+            launch = null;
+            return "The user closed the dialog, so nothing was started.";
+        }
+        const chosen = modernes.find((m) => m.id === picked);
+        return chosen ? addTo(chosen, profiles, given) : unboxNow(given);
+    }
+
+    // The first question where the CLI knows a Moderne: each one it has a profile for, the active one first and picked,
+    // and a new connection. Answers the picked one's id, "other", or null when the user closes it.
+    async function askModerne(modernes) {
+        const ordered = [...modernes].sort((a, b) => Number(b.active) - Number(a.active));
+        const asked = await ask({
+            id: "moderne",
+            headline: "Unbox Moderne",
+            text: "Use a Moderne the Moderne CLI has a profile for, or set up a new connection.",
+            fields: [{ id: "moderne", label: "Moderne", value: ordered[0].id,
+                options: [...ordered.map((m) => ({ id: m.id, title: titleOf(m) })),
+                    { id: OTHER, title: "Set up a new connection with either a Code Genome Project token or Moderne URL" }] }],
+            choices: [{ id: "go", label: "Continue" }, { id: "later", label: "Not now" }],
+        }, { dialog: true });
+        if (!asked || asked.choice !== "go") {
+            return null;
+        }
+        return asked.moderne || OTHER;
     }
 
     // Asks for a Code Genome Project token or the address of a Moderne the user has. A token finds its DX at CGP. The
@@ -289,30 +338,25 @@ export function unbox(session) {
             }
             const token = asked.token;
             const instance = await find(token);
-            // One file for each Moderne. A Moderne this machine built before keeps what it built.
-            const before = readLaunch(fileOf(instance.name));
-            if (building(before)) {
-                return endWhileBuilding(before);
-            }
+            const host = hostOf(instance.url);
             const record = {
-                ...before,
                 name: instance.name,
-                host: hostOf(instance.url),
+                host,
                 url: instance.url,
                 api: instance.api,
                 state: instance.state,
-                copilotSession: session()?.sessionId ?? null,
                 startedAt: new Date().toISOString(),
                 cgpToken: token,
                 via: "cgp",
-                workingSet: before?.workingSet ?? join(homedir(), "moderne", instance.name),
-                organizations: before?.organizations ?? [],
-                signIn: signInFrom(instance.signIn) ?? before?.signIn,
-                admin: adminOf(instance.admin) ?? before?.admin,
+                workingSet: workingSetOf(host),
+                signIn: signInFrom(instance.signIn) ?? undefined,
+                admin: adminOf(instance.admin) ?? undefined,
                 steps: stepsOf(instance, {}),
             };
+            if (building(record)) {
+                return endWhileBuilding(record);
+            }
             launch.record = record;
-            save(record);
             follow(record, given).catch((e) => fail("Moderne did not start", e));
             const now = record.state === "READY" ? "is already running." : "is starting. It can take a few minutes.";
             return `Moderne at ${record.url} ${now} Next the Moderne CLI on this machine is set up for it. ${NEXT}`;
@@ -329,10 +373,10 @@ export function unbox(session) {
             const asked = await ask({
                 id: attempt === 1 ? "start" : `start-${attempt}`,
                 headline: "Unbox Moderne",
-                text: "Use the Code Genome Project token Moderne gave you, or the address of your Moderne.",
+                text: "Use the Code Genome Project token Moderne gave you, or your Moderne's URL.",
                 note,
-                fields: [{ id: "token", label: "Code Genome Project token or Moderne address", example: "cgp_… or acme.moderne.io",
-                    description: "A token starts with cgp_. An address looks like acme.moderne.io." }],
+                fields: [{ id: "token", label: "Code Genome Project token or Moderne URL", example: "cgp_… or acme.moderne.io",
+                    description: "A token starts with cgp_. A URL looks like acme.moderne.io." }],
             }, { dialog: true });
             if (!asked) {
                 return null;
@@ -341,71 +385,84 @@ export function unbox(session) {
             if (answer) {
                 return answer;
             }
-            note = "That is not a Code Genome Project token or a Moderne address.";
+            note = "That is not a Code Genome Project token or a Moderne URL.";
         }
     }
 
-    // A Moderne the user has, at the address they gave. CGP isn't asked. A launch this machine made for that address
-    // before keeps its name and what it built.
+    // A Moderne the user has, at the address they gave. CGP isn't asked.
     function connectNow(url, given) {
-        const host = hostOf(url);
-        const before = launches().find((r) => r.host === host);
-        if (building(before)) {
-            return endWhileBuilding(before);
+        const record = upAlready(url);
+        if (building(record)) {
+            return endWhileBuilding(record);
         }
-        const name = before?.name ?? nameOf(host);
-        const now = new Date().toISOString();
-        const record = {
-            ...before,
-            name,
-            host,
-            url,
-            state: "READY",
-            via: "address",
-            copilotSession: session()?.sessionId ?? null,
-            startedAt: now,
-            workingSet: before?.workingSet ?? join(homedir(), "moderne", name),
-            organizations: before?.organizations ?? [],
-            store: undefined, // read again from its installer
-            // It is up already, so only the CLI's step is left.
-            steps: Object.fromEntries([...CGP_STEPS, "start"].map((id) => [id, { state: "DONE", since: now }])),
-        };
         launch.record = record;
-        save(record);
         follow(record, given).catch((e) => fail("The Moderne CLI is not set up", e));
         return `Next the Moderne CLI on this machine is set up for Moderne at ${url}. ${NEXT}`;
     }
 
-    // Called again for a Moderne this machine unboxed, with the CLI signed in to it. No token, and no CGP. A sign-in that
-    // no longer works signs in again in the background, and the canvas asks the question after it. A build makes the
-    // DX's profile the active one again, where the user has made another active since.
-    async function addAgain({ record, token, profiles }, given) {
+    // A Moderne that is up already, at an address, as the record the steps follow. Only the CLI's step is left.
+    function upAlready(url, profile = undefined) {
+        const host = hostOf(url);
+        const now = new Date().toISOString();
+        return {
+            name: nameOf(host),
+            host,
+            url,
+            state: "READY",
+            via: "address",
+            startedAt: now,
+            workingSet: workingSetOf(host),
+            profile,
+            steps: Object.fromEntries([...CGP_STEPS, "start"].map((id) => [id, { state: "DONE", since: now }])),
+        };
+    }
+
+    // A Moderne the CLI has a profile for. No token, and no CGP. One the profile is signed in to is asked about at once:
+    // which organization to add, in a dialog where there is one. One it isn't signed in to signs in first, in the
+    // background, and the canvas asks the question after it. A Moderne that keeps no LSTs from this machine only has
+    // Copilot's MCP server pointed at it. Either way its profile becomes the active one, so the agent's commands reach it.
+    async function addTo(chosen, profiles, given) {
+        const record = upAlready(chosen.url, chosen.profile ?? undefined);
         launch.record = record;
-        if (record.store === false) {
-            launch.done = true;
-            return `Moderne at ${record.url} keeps no LSTs from this machine, so there is no organization to add.`;
+        if (building(record)) {
+            return endWhileBuilding(record);
         }
         try {
-            const listing = await readStore(record.api, token, AbortSignal.timeout(PEEK_MS));
+            const api = chosen.profile ? await apiOf(chosen.profile) : null;
+            if (api) {
+                record.api = api;
+            }
+            await findStore(record);
+            const token = chosen.loggedIn === false ? null : await tenantToken(record.profile).catch(() => null);
+            const listing = !token ? null : record.store === false ? await checkSignIn(findMod(), record)
+                : await readStore(record.api, token, AbortSignal.timeout(PEEK_MS));
             if (listing?.status === 403) {
                 throw noPublish(record);
             }
-            if (listing?.status === 401) {
-                setUpAndBuild(record, given).catch((e) => fail("The build did not start", e));
-                return `The Moderne CLI's sign-in to ${record.host} no longer works, so it signs in again. The moderne-unbox ` +
-                    "canvas shows it. You get a message when the user needs to do something there.";
+            if (!token || listing?.status === 401) {
+                openCanvas();
+                follow(record, given).catch((e) => fail("The Moderne CLI is not set up", e));
+                return (token ? `The Moderne CLI's sign-in to ${record.host} no longer works, so it signs in again. `
+                    : `The Moderne CLI isn't signed in to ${record.host}, so it signs in. `) +
+                    "The moderne-unbox canvas shows it. You get a message when the user needs to do something there.";
+            }
+            const mcp = await bindMcp(record, token);
+            const active = await makeActive(record, profiles) ? `The Moderne CLI's active profile is now ${record.profile}. ` : "";
+            if (record.store === false) {
+                launch.done = true;
+                return `Moderne at ${record.url} keeps no LSTs from this machine, so nothing is built here. ${active}` +
+                    `The agent's mod commands and Copilot's Moderne MCP server use it.${mcp}`;
             }
             const stored = listing?.organizations ?? null;
-            const mcp = await bindMcp(record, token);
             const org = await askOrganization(organizationQuestion(record, stored, given), { dialog: true });
             if (!org) {
                 launch.done = true;
-                return `The user chose not to add a GitHub organization to Moderne at ${record.url} now, so nothing was built.${mcp}`;
+                return `The user chose not to add a GitHub organization to Moderne at ${record.url} now, so nothing was ` +
+                    `built. ${active}${mcp}`.trimEnd();
             }
             const holds = stored === null ? "" : stored.length ? `Moderne at ${record.url} already has LSTs for ${listed(stored)}. `
                 : `Moderne at ${record.url} has no LSTs yet. `;
-            const active = await makeActive(record, profiles) ? `The Moderne CLI's active profile is now ${record.profile}. ` : "";
-            return holds + active + await startBuild(record, org, token) + mcp;
+            return holds + active + await startBuild(record, org, token, !stored?.length) + mcp;
         } catch (e) {
             return failedNow("Couldn't add the organization", e, "The build did not start");
         }
@@ -597,10 +654,8 @@ export function unbox(session) {
             record.state = instance.state;
             record.signIn = signInFrom(instance.signIn) ?? record.signIn;
             record.admin = adminOf(instance.admin) ?? record.admin;
-            save(record);
         }
         delete record.cgpToken;
-        save(record);
         // CGP has set up its name and certificate by now. Asking for it sooner would leave a resolver holding the
         // answer that it has none.
         await mark(record, "start", () => untilUp(record, until));
@@ -631,7 +686,7 @@ export function unbox(session) {
             tell("The user chose not to build a GitHub organization, so no build started. To add one, call moderne_unbox again.");
             return;
         }
-        tell(await startBuild(record, org, token));
+        tell(await startBuild(record, org, token, !stored.length));
     }
 
     // Runs one of this extension's own steps, marking it running and then done. The work may note more on the step.
@@ -640,10 +695,8 @@ export function unbox(session) {
             return undefined;
         }
         record.steps[id] = { state: "RUNNING", since: new Date().toISOString() };
-        save(record);
         const result = await work();
         record.steps[id] = { ...record.steps[id], state: "DONE" };
-        save(record);
         return result;
     }
 
@@ -655,7 +708,6 @@ export function unbox(session) {
         writeFileSync(logFile, "", { mode: 0o600 });
         let mod = findMod();
         record.steps.cli = { ...record.steps.cli, how: mod ? "point" : "install" };
-        save(record);
         if (!mod) {
             await runInstaller(record, logFile);
             mod = findMod();
@@ -689,8 +741,8 @@ export function unbox(session) {
             const auth = await authServerOf(record);
             const saved = here && auth ? await savedAuthServer(mod, record.profile) : null;
             if (!here || (auth && trimmed(saved) !== trimmed(auth))) {
-                // The CLI finds the API at api.<host>. The installer of a DX at an address may name another.
-                const api = record.via === "address" && record.api && record.api !== defaultApi(record.url) ? ["--api", record.api] : [];
+                // The CLI finds the API at api.<host>. A Moderne may name another.
+                const api = record.api && record.api !== defaultApi(record.url) ? ["--api", record.api] : [];
                 await runOrStop(mod, ["config", "moderne", "edit", record.url, ...api, ...(auth ? ["--auth-server-url", auth] : [])],
                     logFile, `The Moderne CLI could not point at ${record.host}.`, record.profile);
             }
@@ -711,14 +763,16 @@ export function unbox(session) {
         return { token, stored: listing.organizations };
     }
 
-    // The profile this DX's settings go in, made the active profile unless it is already. It is a profile whose tenant is
-    // the DX, else the active profile while it has no tenant, else one named after the DX's host as DX's installer names
-    // it. A profile of a Moderne App isn't used. The launch's file and its cli step keep the name.
+    // The profile this Moderne's settings go in, made the active profile unless it is already. It is the profile the
+    // user picked, else a profile whose tenant is the Moderne, else the active profile while it has no tenant, else one
+    // named after the Moderne's host as DX's installer names it. A profile of a Moderne App isn't used. The record and
+    // its cli step keep the name.
     async function useProfile(mod, record, profiles, logFile) {
         const ours = (p) => !p.app && !!p.tenant && isTenant(record, p.tenant);
         const active = profiles.find((p) => p.active);
         const named = profileNameOf(record);
-        let chosen = (active && ours(active) ? active : profiles.find(ours)) ?? (active && !active.tenant ? active : null) ??
+        let chosen = profiles.find((p) => p.name === record.profile && ours(p)) ??
+            (active && ours(active) ? active : profiles.find(ours)) ?? (active && !active.tenant ? active : null) ??
             profiles.find((p) => p.name === named);
         if (!chosen) {
             await runOrStop(mod, ["config", "profiles", "create", named], logFile, `The Moderne CLI could not make the profile ${named}.`);
@@ -730,7 +784,6 @@ export function unbox(session) {
         }
         record.profile = chosen.name;
         record.steps.cli = { ...record.steps.cli, profile: chosen.name, madeActive: !chosen.active };
-        save(record);
         return chosen;
     }
 
@@ -929,38 +982,28 @@ export function unbox(session) {
         return token;
     }
 
-    // The Moderne this machine unboxed that the CLI is signed in to, with the CLI's token, or null. A launch is looked
-    // for in the profile it set up. One from before profiles, or whose profile is gone, is the active profile's tenant.
-    // Answers the profiles too, where the CLI has them.
-    async function signedIn() {
-        const known = launches();
-        const mod = known.length > 0 ? findMod() : null;
+    // The Modernes the Moderne CLI has a profile for, as the first question lists them, and its profiles. A profile of a
+    // Moderne App isn't listed. A CLI from before profiles lists the tenant it calls, if any.
+    async function knownModernes() {
+        const mod = findMod();
         if (!mod) {
-            return null;
+            return { modernes: [], profiles: null };
         }
         const profiles = await listProfiles(mod);
-        for (const record of known.filter((r) => profiles?.some((p) => p.name === r.profile && p.tenant && isTenant(r, p.tenant)))) {
-            const token = await tenantToken(record.profile).catch(() => null);
-            if (token) {
-                return { record, token, profiles };
-            }
+        if (profiles) {
+            return { profiles, modernes: modernesIn(profiles) };
         }
         const tenant = await tenantOf(mod);
-        const record = tenant ? known.find((r) => isTenant(r, tenant)) : null;
-        const token = record ? await tenantToken().catch(() => null) : null;
-        if (!token) {
-            return null;
-        }
-        record.profile = profiles?.find((p) => p.active)?.name;
-        return { record, token, profiles };
+        return { profiles: null, modernes: tenant && hostOf(tenant)
+            ? [{ id: hostOf(tenant), profile: null, url: tenant, host: hostOf(tenant), active: true, loggedIn: null }] : [] };
     }
 
     // Starts a build in the background and opens the code graph canvas on it. The build outlives this process,
     // so a Copilot session that ends doesn't stop it. Answers what the agent hears about it.
-    async function startBuild(record, organization, token) {
+    async function startBuild(record, organization, token, first) {
         const mod = findMod();
         if (!mod) {
-            throw new UnboxError("There is no mod on this machine. The log of the Moderne CLI's install is beside the launch's file.");
+            throw new UnboxError(`There is no mod on this machine. The log of the Moderne CLI's install is ${logOf(record, "install")}.`);
         }
         mkdirSync(record.workingSet, { recursive: true });
         const logFile = logOf(record, "publish");
@@ -978,15 +1021,11 @@ export function unbox(session) {
         const child = spawnMod(mod, args, { env, stdio: ["ignore", out, out], detached: process.platform !== "win32" });
         closeSync(out);
         child.unref();
-        const build = { organization, pid: child.pid, startedAt: new Date().toISOString(), log: logFile, command: `mod ${args.join(" ")}` };
+        const build = { organization, log: logFile, command: `mod ${args.join(" ")}` };
+        builds.set(record.workingSet, build);
         child.on("close", (code) => buildEnded(record, build, code));
-        const first = record.organizations.length === 0;
-        record.build = build;
-        record.organizations = [...record.organizations.filter((o) => o !== organization), organization];
-        delete record.organization;
         launch.done = true;
-        save(record);
-        log(`started the build of ${organization} for ${record.name} as ${child.pid}`);
+        log(`started the build of ${organization} for ${record.host} as ${child.pid}`);
         await openCodeGraph(record);
         return `The build of ${organization} started on this machine: ${build.command}. ` +
             "The moderne-code-graph canvas draws it as it parses. It takes about a minute for each repository." + (first
@@ -995,15 +1034,11 @@ export function unbox(session) {
             : "");
     }
 
-    // A build's end, in the launch's file and in a message.
+    // A build's end, in a message.
     function buildEnded(record, build, code) {
         const summary = lastLines(build.log, 40).match(/Published \d+ LSTs?;[^\n]*/)?.[0];
-        // The file, not the record in hand, which may be older than what another call saved since.
-        const now = readLaunch(fileOf(record.name));
-        if (now?.build?.startedAt === build.startedAt) {
-            now.build.endedAt = new Date().toISOString();
-            now.build.exitCode = code;
-            save(now);
+        if (builds.get(record.workingSet) === build) {
+            builds.delete(record.workingSet);
         }
         tell(code === 0 || summary
             ? [`The build of ${build.organization} finished.`, summary, `Moderne at ${record.url} now has the organization's LSTs.`,
@@ -1016,12 +1051,12 @@ export function unbox(session) {
         try {
             await session().rpc.canvas.open({
                 canvasId: CODE_GRAPH_CANVAS_ID,
-                instanceId: `${CODE_GRAPH_CANVAS_ID}-${record.name}`,
-                input: { workingSet: record.workingSet, moderne: record.name },
+                instanceId: `${CODE_GRAPH_CANVAS_ID}-${nameOf(record.host)}`,
+                input: { workingSet: record.workingSet, moderne: moderneId(record) },
             });
         } catch (e) {
             log(`could not open the code graph canvas: ${e.message}`);
-            tell(`Open the moderne-code-graph canvas with workingSet ${record.workingSet} and moderne ${record.name}, ` +
+            tell(`Open the moderne-code-graph canvas with workingSet ${record.workingSet} and moderne ${moderneId(record)}, ` +
                 "so the user sees the build.");
         }
     }
@@ -1050,12 +1085,19 @@ export function unbox(session) {
         return shown;
     }
 
+    // Whether a build is still running in the Moderne's working set: one this process started, or one another left
+    // running, as mod's own record of it says.
+    function building(record) {
+        return builds.has(record.workingSet) || !!latestBuild(record.workingSet)?.running;
+    }
+
     // Ends this launch at a build this machine is still running for the Moderne. Answers what the agent hears.
     function endWhileBuilding(record) {
         launch.record = record;
         launch.done = true;
-        return `A build of ${record.build.organization} for Moderne at ${record.url} is still running on this machine. ` +
-            "Wait until it finishes. Then call moderne_unbox again.";
+        const organization = builds.get(record.workingSet)?.organization ?? latestBuild(record.workingSet)?.organization;
+        return `A build${organization ? ` of ${organization}` : ""} for Moderne at ${record.url} is still running on this ` +
+            "machine. Wait until it finishes. Then call moderne_unbox again.";
     }
 
     // A message to the agent, queued behind what it is doing.
@@ -1117,43 +1159,137 @@ export function unbox(session) {
         return false;
     }
 
-    // --- picking up a launch again ----------------------------------------------------------------
+    // The admin user whose password the canvases copy, for the Moderne at `host` that this process set up, or null.
+    const adminFor = (host) => (launch?.record?.host === host ? adminShown(launch.record) : null);
 
-    // A launch this Copilot session started, and an earlier process of it didn't finish, goes on until the CLI is set up
-    // for it: with CGP while it has the CGP token, or with DX once DX is ready. Once the CLI is set up, calling the tool
-    // again asks about the organization.
-    function resume() {
-        const own = session()?.sessionId;
-        for (const record of launches()) {
-            if (record.copilotSession !== own || record.steps.cli?.state === "DONE" || !(record.cgpToken || record.state === "READY")) {
-                continue;
-            }
-            launch = newLaunch(record);
-            log(`picking up the launch of ${record.name} again`);
-            follow(record).catch((e) => fail("Moderne did not start", e));
-            return;
-        }
-    }
-
-    return { tool, canvas, resume };
+    return { tool, canvas, adminFor };
 }
 
 // --- helpers --------------------------------------------------------------------------------------
 
-/** The Moderne a launch on this machine unboxed, as the code graph canvas shows it, or null. */
-export function launchOf(name) {
-    if (!NAME.test(String(name ?? ""))) {
+/**
+ * Removes what earlier versions kept in the CLI home's dx folder: a file for each Moderne they unboxed, which could
+ * hold a CGP token or an admin's password, and the logs beside it. The folder goes too once nothing else is in it.
+ */
+export function forgetOldLaunches() {
+    const dir = join(cliHome(), "dx");
+    let names;
+    try {
+        names = readdirSync(dir);
+    } catch {
+        return;
+    }
+    for (const name of names.filter((n) => /^[a-z0-9-]+(\.json|-install\.log|-publish\.log)$/.test(n))) {
+        rmSync(join(dir, name), { force: true });
+    }
+    try {
+        rmdirSync(dir);
+    } catch {
+        // something else is in it
+    }
+}
+
+/**
+ * The Modernes the Moderne CLI has a profile for, as { id, profile, url, host, active, loggedIn, workingSet }. `id`
+ * names one to the tools and canvases: its profile's name. A profile of a Moderne App, or with no tenant, isn't one.
+ */
+export async function cliModernes() {
+    const mod = findMod();
+    const profiles = mod ? await listProfiles(mod) : null;
+    return profiles ? modernesIn(profiles) : [];
+}
+
+/**
+ * The working set's latest build, as mod records it under .moderne: the organization it built, which mod writes as
+ * `# @selected <organization>` atop repos-lock.csv, whether it ended, and whether it is still running. Null where
+ * mod has built nothing there. A build that hasn't ended and has written nothing for BUILD_QUIET_MS stopped without
+ * saying so, so it isn't running.
+ */
+export function latestBuild(workingSet) {
+    const builds = join(workingSet, ".moderne", "build");
+    let names;
+    try {
+        names = readdirSync(builds).filter((name) => /^\d{14}-/.test(name)).sort();
+    } catch {
         return null;
     }
-    const record = readLaunch(fileOf(name));
-    return record ? {
-        name: record.name,
-        url: record.url,
-        // The sessions the canvas offers work on the organization of the build it drew.
-        organization: record.build?.organization ?? record.organizations.at(-1) ?? null,
-        buildEnded: !!record.build?.endedAt,
-        admin: adminShown(record),
-    } : null;
+    if (!names.length) {
+        return null;
+    }
+    const run = join(builds, names.at(-1));
+    const ended = runEnded(join(run, "code-graph.db"));
+    const written = Math.max(0, ...["code-graph.db", "code-graph.db-wal", "trace.csv"].map((file) => modifiedAt(join(run, file))));
+    return { organization: selectedIn(workingSet), ended: ended === true,
+        running: ended !== true && Date.now() - written < BUILD_QUIET_MS };
+}
+
+// Whether the build whose code graph is at `file` ended, as its run row says. Null where it can't be read.
+function runEnded(file) {
+    const sqlite = process.getBuiltinModule?.("node:sqlite");
+    if (!sqlite || !existsSync(file)) {
+        return null;
+    }
+    let db;
+    try {
+        db = new sqlite.DatabaseSync(file, { readOnly: true });
+        const row = db.prepare("SELECT ended FROM run LIMIT 1").get();
+        return row ? row.ended !== null : null;
+    } catch {
+        return null;
+    } finally {
+        db?.close();
+    }
+}
+
+function modifiedAt(file) {
+    try {
+        return statSync(file).mtimeMs;
+    } catch {
+        return 0;
+    }
+}
+
+// The organization mod's last --organization picked in the working set, from the line it writes atop repos-lock.csv.
+function selectedIn(workingSet) {
+    try {
+        return /^# @selected (\S+)/m.exec(readFileSync(join(workingSet, ".moderne", "repos-lock.csv"), "utf8"))?.[1] ?? null;
+    } catch {
+        return null;
+    }
+}
+
+// The Modernes among the CLI's profiles, as cliModernes() answers them.
+function modernesIn(profiles) {
+    return profiles.filter((p) => !p.app && p.tenant && hostOf(p.tenant)).map((p) => ({
+        id: p.name,
+        profile: p.name,
+        url: p.tenant.replace(/\/+$/, ""),
+        host: hostOf(p.tenant),
+        active: !!p.active,
+        loggedIn: typeof p.loggedIn === "boolean" ? p.loggedIn : null,
+        workingSet: workingSetOf(hostOf(p.tenant)),
+    }));
+}
+
+// What names a Moderne to the tools and canvases: its profile, else its host.
+const moderneId = (record) => record.profile ?? record.host;
+
+// A new connection, in the first question's list.
+const OTHER = "other";
+
+// A Moderne as the first question lists it: its host, and its profile where that is named otherwise than as DX's
+// installer names it.
+function titleOf(moderne) {
+    const named = moderne.profile && ![moderne.host, moderne.host.replaceAll(":", "-")].includes(moderne.profile);
+    return named ? `${moderne.host} (profile ${moderne.profile})` : moderne.host;
+}
+
+// The API address the CLI keeps in a profile for its tenant, or null.
+async function apiOf(profile) {
+    const mod = findMod();
+    const { code, out } = mod ? await query(mod, ["config", "get", "tenant.apiHost"], profile) : { code: 1, out: "" };
+    const api = out.trim().replace(/\/+$/, "");
+    return code === 0 && /^https?:\/\/\S+$/.test(api) ? api : null;
 }
 
 // The admin user CGP answers for a DX it started, as { name, password }, or null for one that has none.
@@ -1169,8 +1305,7 @@ function signInFrom(signIn) {
     return signIn === "github" ? signIn : null;
 }
 
-// The admin user whose password the canvases copy, or null. A DX that people sign in to with GitHub has none, even
-// where the launch's file kept one from an earlier DX of the same name.
+// The admin user whose password the canvases copy, or null. A DX that people sign in to with GitHub has none.
 function adminShown(record) {
     return record.signIn === "github" ? null : record.admin ?? null;
 }
@@ -1366,55 +1501,6 @@ function partsOf(cloneUrl) {
     return { host: host ?? null, owner: parts.length > 1 ? parts[0] : null };
 }
 
-// The launches recorded on this machine, one file for each Moderne.
-function launches() {
-    let files;
-    try {
-        files = readdirSync(launchesDir()).filter((file) => /^[a-z0-9-]+\.json$/.test(file));
-    } catch {
-        return [];
-    }
-    return files.map((file) => readLaunch(join(launchesDir(), file))).filter(Boolean);
-}
-
-// A launch's file. One written before a Moderne could hold several organizations names the one it built in
-// `organization`, which now names the one a launch is still to build.
-function readLaunch(file) {
-    const record = readRecord(file);
-    if (!record || typeof record !== "object") {
-        return null;
-    }
-    if (record.build && !record.build.organization && record.organization) {
-        record.build.organization = record.organization;
-        delete record.organization;
-    }
-    record.signIn = signInFrom(record.signIn) ?? undefined;
-    record.admin = adminOf(record.admin) ?? undefined;
-    record.organizations ??= record.build?.organization ? [record.build.organization] : [];
-    record.steps ??= {};
-    return record;
-}
-
-// Whether the CLI's tenant is this Moderne, by its own address or its API's.
-function isTenant(record, tenant) {
-    const host = hostOf(tenant);
-    return !!host && (host === record.host || host === hostOf(record.api));
-}
-
-// Whether a build this machine started for the Moderne, if any, is still running. Its process outlives the
-// extension's, so it is asked after itself.
-function building(record) {
-    if (!record?.build?.pid || record.build.endedAt) {
-        return false;
-    }
-    try {
-        process.kill(record.build.pid, 0);
-        return true;
-    } catch (e) {
-        return e.code === "EPERM";
-    }
-}
-
 // What became of the Moderne CLI on this machine, for the agent. A step that doesn't say which way was an install,
 // as every one was before the extension used a mod already on the machine. It names the profile, where there is one.
 function cliNow(record) {
@@ -1596,13 +1682,20 @@ function defaultApi(url) {
     return `${protocol}//api.${host}`;
 }
 
-// A name for the launch's file of a Moderne at an address: its host, with a dash for each dot and colon.
+// Whether the CLI's tenant is this Moderne, by its own address or its API's.
+function isTenant(record, tenant) {
+    const host = hostOf(tenant);
+    return !!host && (host === record.host || host === hostOf(record.api));
+}
+
+// A name for a Moderne at an address, for its working set and logs: its host, with a dash for each dot and colon.
 function nameOf(host) {
     return host.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+/, "").slice(0, 63).replace(/-+$/, "");
 }
 
 // Whether the Moderne at an address keeps the LSTs this machine builds. Its installer at <url>/cli names that store as
-// MODERNE_LST_PUBLISH_URL exactly where it keeps one, as Moderne DX does. The store's address gives the API's too.
+// MODERNE_LST_PUBLISH_URL exactly where it keeps one, as Moderne DX does. The store's address gives the API's too,
+// else the API stays the one the CLI named, else api.<host>.
 async function findStore(record) {
     let script = "";
     try {
@@ -1613,8 +1706,7 @@ async function findStore(record) {
     }
     const api = /^MODERNE_LST_PUBLISH_URL='(https?:\/\/[^'\s]+)\/lst\/publish'$/m.exec(script)?.[1];
     record.store = !!api;
-    record.api = api ?? defaultApi(record.url);
-    save(record);
+    record.api = api ?? record.api ?? defaultApi(record.url);
 }
 
 // The CLI's profiles, as `mod config profiles list --json` lists them: each one's name, whether it is active, its
@@ -1637,22 +1729,6 @@ function profileNameOf(record) {
 function hostOf(url) {
     try {
         return new URL(url).host;
-    } catch {
-        return null;
-    }
-}
-
-function save(record) {
-    mkdirSync(launchesDir(), { recursive: true, mode: 0o700 });
-    const file = fileOf(record.name);
-    const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(record, null, 2) + "\n", { mode: 0o600 });
-    renameSync(tmp, file);
-}
-
-function readRecord(file) {
-    try {
-        return JSON.parse(readFileSync(file, "utf8"));
     } catch {
         return null;
     }

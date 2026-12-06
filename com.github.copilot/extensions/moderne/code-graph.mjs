@@ -18,6 +18,7 @@ import { basename, isAbsolute, resolve } from "node:path";
 import { CanvasError, createCanvas } from "@github/copilot-sdk/extension";
 import { canvasViews, serveCanvas } from "./canvas-server.mjs";
 import { isFolder, openInBrowser } from "./host.mjs";
+import { latestBuild } from "./unbox.mjs";
 
 const PAGE = new URL("./code-graph.html", import.meta.url);
 const SCRIPT = new URL("./vendor/code-graph.iife.js", import.meta.url);
@@ -35,28 +36,39 @@ const SESSIONS = [
 
 /**
  * The canvas, for joinSession. `log` writes a line to the extension's log. `getSession` answers the
- * joined session, and `launchOf` the Moderne that moderne_unbox unboxed under a name. `startSession`
- * starts a session as moderne_start_session does.
+ * joined session, `cliModernes` the Modernes the CLI has a profile for, and `adminFor` the admin user
+ * of a Moderne this process set up, by its host. `startSession` starts a session as
+ * moderne_start_session does.
  */
-export function codeGraphCanvas(log, { getSession, launchOf, startSession }) {
-    const moderneOf = new Map(); // working set -> the name of the Moderne its build publishes to
+export function codeGraphCanvas(log, { getSession, cliModernes, adminFor, startSession }) {
+    const moderneOf = new Map(); // working set -> the Moderne its build publishes to, as { id, url, host }
     // Panels showing the same working set share its server.
     const views = canvasViews((workingSet) => serve(workingSet, {
-        currentLaunch: () => launchOf(moderneOf.get(workingSet)),
+        currentLaunch: () => launchIn(workingSet),
         pick: (id) => pick(workingSet, id),
     }));
+
+    // The Moderne the working set's build publishes to, with the organization of its latest build and whether that
+    // ended, as mod recorded them there. Null where the canvas wasn't told of one.
+    function launchIn(workingSet) {
+        const moderne = moderneOf.get(workingSet);
+        if (!moderne) {
+            return null;
+        }
+        const build = latestBuild(workingSet);
+        return { ...moderne, organization: build?.organization ?? null, buildEnded: !!build?.ended, admin: adminFor(moderne.host) };
+    }
 
     // Starts the session the user picked on the Moderne's working set, and tells the agent how that went. Its goal
     // names the organization of the Moderne's latest build, the one the canvas drew.
     function pick(workingSet, id) {
-        const name = moderneOf.get(workingSet);
-        const organization = launchOf(name)?.organization;
+        const launch = launchIn(workingSet);
         const choice = SESSIONS.find((s) => s.id === id);
-        if (!organization || !choice) {
+        if (!launch?.organization || !choice) {
             return false;
         }
-        const goal = choice.goal(organization);
-        startSession({ goal, workingSet, moderne: name }).then((answer) => {
+        const goal = choice.goal(launch.organization);
+        startSession({ goal, workingSet, moderne: launch.id }).then((answer) => {
             const said = typeof answer === "string" ? answer : answer?.textResultForLlm;
             getSession()?.send({ prompt: `[Moderne] From the code graph canvas, the user started a Moderne session: "${goal}"\n${said}`,
                 source: "system" }).catch((e) => log(`could not tell the agent: ${e.message}`));
@@ -79,15 +91,17 @@ export function codeGraphCanvas(log, { getSession, launchOf, startSession }) {
                 },
                 moderne: {
                     type: "string",
-                    description: "The name of the Moderne that moderne_unbox set up and this build publishes to, if any.",
+                    description: "The Moderne this build publishes to, if any: the name of its Moderne CLI profile.",
                 },
             },
             required: ["workingSet"],
         },
         open: async ({ instanceId, input }) => {
             const workingSet = workingSetOf(input?.workingSet);
-            if (input?.moderne && launchOf(input.moderne)) {
-                moderneOf.set(workingSet, String(input.moderne));
+            const named = String(input?.moderne ?? "").trim();
+            const moderne = named ? (await cliModernes()).find((m) => m.id === named || m.host === named) : null;
+            if (moderne) {
+                moderneOf.set(workingSet, { id: moderne.id, url: moderne.url, host: moderne.host });
             }
             return { url: await views.show(instanceId, workingSet), title: `Code graph of ${basename(workingSet)}` };
         },

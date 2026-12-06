@@ -9,11 +9,12 @@
 // The extension names the session's changeset before it starts, in MOD_PARENT_CHANGESET, where mod copilot chat
 // files what its agent makes. So the moderne-changeset canvas can show the session's passes as they come.
 import { randomInt } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve, sep } from "node:path";
 import { cliHome, failure, findMod, isFolder, log } from "./host.mjs";
 import { openTerminal, quoteSh, terminalFor } from "./terminal.mjs";
+import { cliModernes } from "./unbox.mjs";
 
 const CHANGESET_CANVAS_ID = "moderne-changeset";
 const BASE_62 = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -36,8 +37,8 @@ export function moderneSessions(getSession) {
             properties: {
                 goal: { type: "string", description: "What the session works toward, and when it is done, in the user's words." },
                 every: { type: "string", description: "How often the session repeats, such as 6h, 30m or 1d. Leave it out for a session that runs once." },
-                workingSet: { type: "string", description: "The working set's folder, as an absolute path. Leave it out to use the one of the Moderne that moderne_unbox set up." },
-                moderne: { type: "string", description: "The name of the Moderne that moderne_unbox set up, whose working set and CLI profile to use." },
+                workingSet: { type: "string", description: "The working set's folder, as an absolute path. Leave it out to use the one of the Moderne the CLI's active profile uses, where moderne_unbox built it." },
+                moderne: { type: "string", description: "A Moderne the CLI has a profile for, whose working set and profile to use: the profile's name, or the Moderne's host." },
             },
             required: ["goal"],
         },
@@ -58,7 +59,7 @@ export function moderneSessions(getSession) {
         let changeset;
         let where;
         try {
-            place = placeOf(workingSet, moderne);
+            place = await placeOf(workingSet, moderne);
             const mod = findMod();
             if (!mod) {
                 throw new Error("Cannot find the Moderne CLI. Install mod, or put it on the PATH.");
@@ -152,15 +153,17 @@ function intervalOf(text) {
 }
 
 // The folder the session works in and the CLI profile it uses. The folder is the one the agent names, or else the
-// working set of the Moderne it names, or of the one moderne_unbox set up last. The profile is that Moderne's.
-function placeOf(workingSet, moderne) {
-    const known = launches();
-    let launch;
+// working set of the Moderne it names, or else that of the Moderne the CLI's active profile uses, or of another the
+// CLI has a profile for, the most recently changed. Each is where moderne_unbox builds a Moderne's organizations.
+// The profile is that Moderne's.
+async function placeOf(workingSet, moderne) {
+    const known = await cliModernes();
+    let chosen;
     if (moderne) {
         const name = String(moderne).trim();
-        launch = known.find((l) => l.name === name);
-        if (!launch) {
-            throw new Error(`No Moderne named "${name}" was unboxed on this machine.`);
+        chosen = known.find((m) => m.id === name || m.host === name);
+        if (!chosen) {
+            throw new Error(`The Moderne CLI has no profile for a Moderne named "${name}".`);
         }
     }
     let folder;
@@ -170,37 +173,27 @@ function placeOf(workingSet, moderne) {
             throw new Error(`"${given}" is not an absolute path. Give the working set's folder, such as /home/me/repos.`);
         }
         folder = resolve(given);
-        launch ??= known.find((l) => resolve(l.workingSet) === folder);
+        chosen ??= known.find((m) => resolve(m.workingSet) === folder);
     } else {
-        launch ??= known.sort((a, b) => String(b.startedAt ?? "").localeCompare(String(a.startedAt ?? "")))[0];
-        if (!launch) {
+        const built = known.filter((m) => isFolder(m.workingSet));
+        chosen ??= built.find((m) => m.active) ?? built.sort((a, b) => changedAt(b.workingSet) - changedAt(a.workingSet))[0];
+        if (!chosen) {
             throw new Error("There is no working set to start it in. Pass workingSet, or set up a Moderne with moderne_unbox first.");
         }
-        folder = resolve(launch.workingSet);
+        folder = resolve(chosen.workingSet);
     }
     if (!isFolder(folder)) {
         throw new Error(`There is no folder at ${folder}.`);
     }
-    return { folder, profile: typeof launch?.profile === "string" && launch.profile ? launch.profile : null };
+    return { folder, profile: chosen?.profile ?? null };
 }
 
-// The Moderne launches moderne_unbox recorded on this machine, as { name, workingSet, profile, startedAt }.
-function launches() {
-    const dir = join(cliHome(), "dx");
-    let names;
+function changedAt(folder) {
     try {
-        names = readdirSync(dir).filter((name) => /^[a-z0-9-]+\.json$/.test(name));
+        return statSync(folder).mtimeMs;
     } catch {
-        return [];
+        return 0;
     }
-    return names.map((name) => {
-        try {
-            const record = JSON.parse(readFileSync(join(dir, name), "utf8"));
-            return typeof record?.workingSet === "string" && isAbsolute(record.workingSet) ? record : null;
-        } catch {
-            return null;
-        }
-    }).filter(Boolean);
 }
 
 // The script the terminal runs: mod copilot chat in the folder, filing under the changeset, in the profile.

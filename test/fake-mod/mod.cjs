@@ -134,7 +134,9 @@ if (args[0] === "agent" && args[1] === "close") {
 if (args[0] === "publish") {
     log(`publish ${JSON.stringify(args)} store=${JSON.stringify(process.env.MOD_LSTS_ARTIFACTS_MAVEN_0_URL ?? null)} ` +
         `auth=${JSON.stringify(process.env.MOD_LSTS_ARTIFACTS_MAVEN_0_AUTHORIZATION ?? null)} profile=${inEffect}`);
+    const ended = recordBuild(args);
     setTimeout(() => {
+        ended();
         if (process.env.FAKE_PUBLISH_FAIL) {
             process.stderr.write("fake publish failed\n");
             process.exit(1);
@@ -144,6 +146,28 @@ if (args[0] === "publish") {
         process.exit(0);
     }, Number(process.env.FAKE_PUBLISH_MS || 300));
     return;
+}
+
+// What mod publish <working set> --organization <org> --code-graph records in the working set, as mod does: the
+// organization picked, atop .moderne/repos-lock.csv, and the run's code graph under .moderne/build/<id>, whose run row
+// says when it ended. Answers what marks it ended.
+function recordBuild(args) {
+    const at = args.indexOf("--organization");
+    if (!args.includes("--code-graph") || !args[1] || at < 0) {
+        return () => {};
+    }
+    const id = `${new Date().toISOString().replace(/\D/g, "").slice(0, 14)}-${String(process.pid).padStart(5, "0").slice(-5)}`;
+    const run = path.join(args[1], ".moderne", "build", id);
+    fs.mkdirSync(run, { recursive: true });
+    fs.writeFileSync(path.join(args[1], ".moderne", "repos-lock.csv"), `# @selected ${args[at + 1]}\norigin,path,branch,cloneUrl\n`);
+    const { DatabaseSync } = require("node:sqlite");
+    const db = new DatabaseSync(path.join(run, "code-graph.db"));
+    db.exec("CREATE TABLE run (version INTEGER, command TEXT, id TEXT, started INTEGER, ended INTEGER)");
+    db.prepare("INSERT INTO run VALUES (1, 'publish', ?, ?, NULL)").run(id, Date.now());
+    return () => {
+        db.prepare("UPDATE run SET ended = ?").run(Date.now());
+        db.close();
+    };
 }
 
 // `mod config profiles list --json`, `create <name>` and `use <name>`, as mod has them. create and use log a line.
@@ -187,6 +211,16 @@ if (args[0] === "config" && args[1] === "get" && args[2] === "tenant.authorizati
     process.stdout.write(`Bearer ${profile.token}\n`);
     process.exit(0);
 }
+// `mod config get tenant.apiHost` prints the API an edit named with --api, else api.<the tenant's host>, as mod does.
+if (args[0] === "config" && args[1] === "get" && args[2] === "tenant.apiHost") {
+    log("config get tenant.apiHost");
+    if (!profile.tenant) {
+        process.exit(1);
+    }
+    const tenant = new URL(profile.tenant);
+    process.stdout.write(`${profile.api ?? `${tenant.protocol}//api.${tenant.host}`}\n`);
+    process.exit(0);
+}
 if (args[0] === "config" && args[1] === "get" && args[2] === "tenant.authBaseUrl") {
     log("config get tenant.authBaseUrl");
     if (!profile.auth) {
@@ -203,7 +237,8 @@ if (args[0] === "config" && args[1] === "get" && args[2] === "tenant.authBaseUrl
 if (args[0] === "config" && args[1] === "moderne" && args[2] === "edit") {
     log(`configure ${JSON.stringify(args)} profile=${inEffect}`);
     const auth = args.indexOf("--auth-server-url");
-    Object.assign(profile, { tenant: args[3], token: null, auth: auth > 0 ? args[auth + 1] : null });
+    const api = args.indexOf("--api");
+    Object.assign(profile, { tenant: args[3], token: null, auth: auth > 0 ? args[auth + 1] : null, api: api > 0 ? args[api + 1] : null });
     saveState();
     process.stdout.write(`Configuring tenant ${args[3]}\n`);
     process.exit(0);

@@ -28,7 +28,7 @@ import { changesetCanvas } from "./changeset-canvas.mjs";
 import { codeGraphCanvas } from "./code-graph.mjs";
 import { cliHome, failure, findMod, kill, log, spawnMod, wentWrong } from "./host.mjs";
 import { moderneSessions } from "./sessions.mjs";
-import { launchOf, unbox } from "./unbox.mjs";
+import { cliModernes, forgetOldLaunches, unbox } from "./unbox.mjs";
 
 const RESCAN_MS = 5_000; // watch events can be missed
 const ATTACH_TIMEOUT_MS = 120_000; // the first run of mod can download its distribution
@@ -112,7 +112,7 @@ const session = await joinSession({
         parameters: CHANGESET_INPUT,
         handler: (args) => attach(args?.changeset),
     }, unboxer.tool, sessionStarter.tool],
-    canvases: [changesetView, codeGraphCanvas(log, { getSession: () => session, launchOf, startSession: sessionStarter.start }), unboxer.canvas],
+    canvases: [changesetView, codeGraphCanvas(log, { getSession: () => session, cliModernes, adminFor: unboxer.adminFor, startSession: sessionStarter.start }), unboxer.canvas],
 });
 
 session.on("user.message", (event) => {
@@ -142,8 +142,12 @@ for (const { changeset, session: id } of recorded()) {
 const sweeper = setInterval(sweepNow, SWEEP_MS);
 sweepNow();
 
-// A Moderne this Copilot session was unboxing when its last process stopped goes on coming up.
-unboxer.resume();
+// The extension keeps nothing of its own about a Moderne any more. What earlier versions kept goes.
+try {
+    forgetOldLaunches();
+} catch (e) {
+    log(`could not remove the earlier versions' launch files: ${e.message}`);
+}
 
 // Copilot stops an extension with SIGTERM or by closing its stdin. If the process exits some
 // other way, such as the bootstrap's exit when Copilot is gone, the exit handler kills what is left.
