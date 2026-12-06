@@ -3169,7 +3169,7 @@ scenarios.terminalCommands = async function () {
         command: "/x/term", args: ["/m/start.sh"] }), set);
 };
 
-// test/stand-in.mjs, which the README's try-out runs: its CGP in each mode, and its store joining what a CLI writes
+// test/stand-in.mjs, which DEVELOPMENT.md's try-out runs: its CGP in each mode, and its store joining what a CLI writes
 // by org1, as DX does.
 scenarios.standIn = async function () {
     const dir = prepare("stand-in");

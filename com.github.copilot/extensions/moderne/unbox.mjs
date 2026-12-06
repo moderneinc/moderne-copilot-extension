@@ -1,4 +1,4 @@
-// The moderne_unbox tool and the moderne-unbox canvas. README.md's "How setup works" walks through the steps.
+// The moderne_unbox tool and the moderne-unbox canvas. DEVELOPMENT.md's "How setup works" walks through the steps.
 //
 // It first asks which Moderne to use: one the Moderne CLI has a profile for, or another, by a Code Genome Project
 // token or an address. A Moderne the CLI is signed in to needs no token and no CGP. The tool asks which organization
