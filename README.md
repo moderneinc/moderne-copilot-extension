@@ -28,22 +28,22 @@ Then ask Copilot to **set up Moderne**. Pick a Moderne the Moderne CLI already k
 mod copilot chat ~/moderne/work --org "<your organization>" --prompt "<prompt>"
 ```
 
-Each run files its work under a changeset in Moderne, for you to review. Nothing is committed. These prompts worked well. The times are from organizations of 14 to 25 repositories.
+Each run files its work under a changeset in Moderne, for you to review. Nothing is committed. These prompts worked well.
 
 **Change code**
 
-- *Upgrade all of these repositories to Java 25.* (100 seconds)
-- *Upgrade these repositories to the latest Spring Boot.* (11 minutes)
+- *Upgrade all of these repositories to Java 25.*
+- *Upgrade these repositories to the latest Spring Boot.*
 
 **Fix vulnerabilities**
 
-- *Find the repositories exposed to CVE-2023-50164 and fix them.* (3½ minutes)
-- *Fix the vulnerable dependencies in these repositories without crossing a major version, and tell me what still needs a major upgrade.* (3½ minutes)
+- *Find the repositories exposed to CVE-2023-50164 and fix them.*
+- *Fix the vulnerable dependencies in these repositories without crossing a major version, and tell me what still needs a major upgrade.*
 
 **Search and understand**
 
-- *Which versions of jackson-databind do these repositories use?* (30 seconds)
-- *Which environment variables do these repositories read?* (90 seconds)
+- *Which versions of jackson-databind do these repositories use?*
+- *Which environment variables do these repositories read?*
 
 ## More
 
