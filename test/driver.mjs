@@ -275,7 +275,7 @@ scenarios.twoWatchers = async function () {
     mkdirSync(inbox);
     const one = startExt(dir, { MOD_AGENT_INBOX: inbox });
     const two = startExt(dir, { MOD_AGENT_INBOX: inbox });
-    await sleep(500);
+    await until(() => one.stderr.includes(`watching ${inbox}`) && two.stderr.includes(`watching ${inbox}`));
     for (let i = 0; i < 30; i++) {
         put(inbox, `m${i}`, { id: `m${i}`, prompt: `Message from goal: ${i}` });
     }
@@ -2912,9 +2912,8 @@ scenarios.codeGraphNext = async function () {
             "repository to Java 25, with a pull request for each repository.\"\nThe Moderne session started in a new terminal from ") && prompt.includes(`changeset ${chat?.parent}`) &&
         !prompt.includes("pw-acme-123"), prompt);
     check("code graph next: Open Moderne opens the Moderne's own address", (await post(url + "open", undefined, { origin })).status === 204);
-    await until(() => existsSync(opened));
-    check("code graph next: the browser gets the address", existsSync(opened) && readFileSync(opened, "utf8").trim() === "https://acme.moderne.io",
-        existsSync(opened) && readFileSync(opened, "utf8"));
+    await until(() => openedUrl(opened));
+    check("code graph next: the browser gets the address", openedUrl(opened) === "https://acme.moderne.io", openedUrl(opened));
     run.child.kill("SIGTERM");
     await run.exited;
 };
