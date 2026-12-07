@@ -36,7 +36,7 @@ Each run files its work under a changeset in Moderne, for you to review. Nothing
 
 **Fix vulnerabilities**
 
-- *Find the repositories exposed to CVE-2021-44228 and fix them.*
+- *Find the repositories exposed to Java4Shell and fix them.*
 - *Fix the vulnerable dependencies in these repositories without crossing a major version, and tell me what still needs a major upgrade.*
 
 **Search and understand**
