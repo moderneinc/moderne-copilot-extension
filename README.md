@@ -22,10 +22,10 @@ Then ask Copilot to **set up Moderne**. Pick a Moderne the Moderne CLI already k
 
 ## Try it
 
-`mod copilot chat` works toward one goal across every repository in a Moderne organization:
+When Copilot asks which Moderne to set up, enter `app.moderne.io`. Then `mod copilot chat` works toward one goal across every repository in a Moderne organization:
 
 ```sh
-mod copilot chat ~/moderne/work --org "<your organization>" --prompt "<prompt>"
+mod copilot chat ~/moderne/work --org "Financial Services" --prompt "<prompt>"
 ```
 
 Each run files its work under a changeset in Moderne, for you to review. Nothing is committed. These prompts worked well.
