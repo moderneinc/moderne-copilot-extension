@@ -33,17 +33,16 @@ Each run files its work under a changeset in Moderne, for you to review. Nothing
 **Change code**
 
 - *Upgrade all of these repositories to Java 25.*
-- *Upgrade these repositories to the latest Spring Boot.*
 
 **Fix vulnerabilities**
 
-- *Find the repositories exposed to CVE-2023-50164 and fix them.*
+- *Find the repositories exposed to CVE-2021-44228 and fix them.*
 - *Fix the vulnerable dependencies in these repositories without crossing a major version, and tell me what still needs a major upgrade.*
 
 **Search and understand**
 
 - *Which versions of jackson-databind do these repositories use?*
-- *Which environment variables do these repositories read?*
+- *Which repositories still use JUnit 4?*
 
 ## More
 
