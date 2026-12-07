@@ -32,7 +32,7 @@ Each run files its work under a changeset in Moderne, for you to review. Nothing
 
 **Change code**
 
-- *Upgrade all of these repositories to Java 21.* (90 seconds)
+- *Upgrade all of these repositories to Java 25.* (100 seconds)
 - *Upgrade these repositories to the latest Spring Boot.* (11 minutes)
 
 **Fix vulnerabilities**
