@@ -4,13 +4,19 @@ Lets GitHub Copilot search and change code across all of your repositories at on
 
 ## Install
 
-In the GitHub Copilot app:
+Install the plugin in whichever you use: the GitHub Copilot app or Copilot CLI.
+
+<details>
+<summary><b>GitHub Copilot app</b></summary>
 
 1. Open Customize. Choose Add, then Manage marketplaces.
 2. Enter `moderneinc/moderne-copilot-extension` and choose Add.
 3. Search Customize for `moderne`, and install the `moderne` plugin.
 
-With Copilot CLI:
+</details>
+
+<details>
+<summary><b>Copilot CLI</b></summary>
 
 ```sh
 copilot plugin marketplace add moderneinc/moderne-copilot-extension
@@ -19,6 +25,8 @@ copilot --experimental
 ```
 
 Extensions are still a preview feature in Copilot CLI, and `--experimental` turns preview features on. Without it, Copilot loads the plugin's skills but never starts its extension, which does the setup below and opens changesets in a canvas. Copilot remembers the setting, so after the first time plain `copilot` is enough.
+
+</details>
 
 Then ask Copilot to **set up Moderne**. Pick a Moderne the Moderne CLI already knows, or give your Moderne URL or a Code Genome Project token. Copilot signs the CLI in. If your Moderne keeps LSTs from your machine, it also builds a GitHub organization there.
 
