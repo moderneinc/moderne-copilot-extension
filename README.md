@@ -28,22 +28,22 @@ Then ask Copilot to **set up Moderne**. Pick a Moderne the Moderne CLI already k
 mod copilot chat ~/moderne/work --org "<your organization>" --prompt "<prompt>"
 ```
 
-Each run files its work under a changeset in Moderne, for you to review. Nothing is committed. These prompts worked well. The times are from organizations of 14 to 38 repositories.
+Each run files its work under a changeset in Moderne, for you to review. Nothing is committed. These prompts worked well. The times are from organizations of 14 to 25 repositories.
 
 **Change code**
 
-- *Upgrade these repositories to Java 21. When the upgrade has run, tell me which repositories changed and what kinds of changes were made, and which repositories did not change and why.* (2 minutes)
-- *Find the Spring Boot applications in these repositories and upgrade them to the latest Spring Boot release. Tell me which repositories you upgraded and from which version, and anything the upgrade left for a person to finish.* (11 minutes)
+- *Upgrade all of these repositories to Java 21.* (90 seconds)
+- *Upgrade these repositories to the latest Spring Boot.* (11 minutes)
 
 **Fix vulnerabilities**
 
-- *Which repositories are exposed to CVE-2023-50164, and through which dependency? Upgrade each one to the nearest version that fixes it. You're done when every exposed repository has a fix in Moderne.* (2 minutes)
-- *Find the dependencies in these repositories with known vulnerabilities, and upgrade each one to the nearest version that fixes them without crossing a major version. Name the CVEs each upgrade fixes. You're done when the fixes are in Moderne and you've listed what needs a major upgrade or has no fix.* (7 minutes)
+- *Find the repositories exposed to CVE-2023-50164 and fix them.* (3½ minutes)
+- *Fix the vulnerable dependencies in these repositories without crossing a major version, and tell me what still needs a major upgrade.* (3½ minutes)
 
 **Search and understand**
 
-- *Which versions of Jackson (com.fasterxml.jackson.core:jackson-databind) do the repositories use? Give one line per repository with its version, and mark the ones behind the newest version in use.* (35 seconds)
-- *Which environment variables do the repositories read? Group them by repository, name up to five variables each with the file that reads it, and leave out tests and vendored code.* (1 minute)
+- *Which versions of jackson-databind do these repositories use?* (30 seconds)
+- *Which environment variables do these repositories read?* (90 seconds)
 
 ## More
 
