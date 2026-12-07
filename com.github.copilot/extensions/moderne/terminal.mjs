@@ -4,7 +4,7 @@
 // found. MODERNE_TERMINAL names another program, which gets the script's path as its one argument.
 import { closeSync, openSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { posix, win32 } from "node:path";
 import { spawnProgram } from "./host.mjs";
 
 // The terminals tried on Linux, in order, and how each takes the command to run.
@@ -31,6 +31,7 @@ export function terminalFor({ script, folder, title }, {
     platform = process.platform, env = process.env, exists = isFileOrFolder, home = homedir(),
 } = {}) {
     const windows = platform === "win32";
+    const { join } = windows ? win32 : posix;
     const onPath = (name) => (env.PATH ?? env.Path ?? "").split(windows ? ";" : ":").filter(Boolean)
         .map((dir) => join(dir, name)).find(exists) ?? null;
     if (env.MODERNE_TERMINAL) {

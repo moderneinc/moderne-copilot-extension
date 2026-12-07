@@ -1676,6 +1676,7 @@ scenarios.unboxInCanvas = async function () {
     check("unbox in the canvas: the page's organization is taken", (await post(page + "answer",
         { id: "organization", values: { organization: "spring-petclinic" }, choice: "build" }, { origin })).status === 204);
     await until(() => fakePublishes(dir).length === 1, 20_000);
+    await until(() => sends(dir).some((s) => s.options.prompt.includes("The build of spring-petclinic started")), 10_000);
     check("unbox in the canvas: the rest goes on as with dialogs", sameJson(logins(dir), [{ args: LOGIN_ARGS, tenant: dx.url }]) &&
         !existsSync(installed) && fakePublishes(dir)[0]?.args?.[3] === "github://github.com/spring-petclinic" &&
         fakePublishes(dir)[0].auth === `Bearer ${LOGIN_TOKEN}`, { configures: fakeConfigures(dir), publishes: fakePublishes(dir) });
@@ -2482,6 +2483,7 @@ scenarios.unboxProfileAdded = async function () {
     await untilAsked(page, "add");
     await post(page + "answer", { id: "add", values: { organization: "spring-petclinic" }, choice: "add" }, { origin: new URL(page).origin });
     await until(() => fakePublishes(dir).length === 1, 15_000);
+    await until(() => sends(dir).some((s) => s.options.prompt.includes(": mod publish ")), 10_000);
     check("unbox, profile added: a profile named after the DX's host is made and made active, with no question",
         sameJson(profileChanges(dir), [`create ${named}`, `use ${named}`]) && modState(dir).active === named &&
         !sends(dir).some((s) => s.options.prompt.includes("asks the user whether the Moderne CLI should use")), profileChanges(dir));
@@ -3148,9 +3150,9 @@ scenarios.terminalCommands = async function () {
     const plain = on("darwin", { CMUX_SOCKET_PATH: "/s" }, []);
     check("terminal: on macOS without Ghostty, a new Terminal window", sameJson(plain, { where: "a new Terminal window", command: "open",
         args: ["-a", "Terminal", "/m/start.sh"] }), plain);
-    const wt = on("win32", { PATH: "C:\\bin;C:\\tools", LOCALAPPDATA: "C:\\L" }, [join("C:\\tools", "wt.exe")]);
+    const wt = on("win32", { PATH: "C:\\bin;C:\\tools", LOCALAPPDATA: "C:\\L" }, ["C:\\tools\\wt.exe"]);
     check("terminal: on Windows, a new Windows Terminal window", wt?.where === "a new Windows Terminal window" &&
-        wt.command === join("C:\\tools", "wt.exe") && sameJson(wt.args, ["-w", "new", "new-tab", "--title", "Moderne: watch", "-d", "C:\\w",
+        wt.command === "C:\\tools\\wt.exe" && sameJson(wt.args, ["-w", "new", "new-tab", "--title", "Moderne: watch", "-d", "C:\\w",
             "cmd.exe", "/k", "C:\\m\\start.cmd"]), wt);
     const console_ = on("win32", { PATH: "C:\\bin", ComSpec: "C:\\Windows\\cmd.exe" }, []);
     check("terminal: on Windows without Windows Terminal, a new console window", sameJson(console_, { where: "a new console window",

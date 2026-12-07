@@ -30,7 +30,13 @@ const stateFile = process.env.FAKE_MOD_STATE;
 const saved = stateFile && fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : {};
 const state = saved.profiles ? saved : { active: "default", profiles: { default: {
     tenant: process.env.FAKE_TENANT || null, token: process.env.FAKE_TENANT_TOKEN || null, lsts: [], ...saved } } };
-const saveState = () => stateFile && fs.writeFileSync(stateFile, JSON.stringify(state));
+// Written whole and then renamed into place, so a mod running alongside never reads half of it.
+const saveState = () => {
+    if (stateFile) {
+        fs.writeFileSync(`${stateFile}.${process.pid}`, JSON.stringify(state));
+        fs.renameSync(`${stateFile}.${process.pid}`, stateFile);
+    }
+};
 const noProfiles = !!process.env.FAKE_NO_PROFILES;
 const inEffect = (!noProfiles && process.env.MODERNE_PROFILE) || state.active;
 if (["config", "publish", "login", "graphql"].includes(args[0]) && !state.profiles[inEffect]) {
