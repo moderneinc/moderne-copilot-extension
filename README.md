@@ -18,6 +18,8 @@ copilot plugin install moderne@moderne-copilot-extension
 copilot --experimental
 ```
 
+Extensions are still a preview feature in Copilot CLI, and `--experimental` turns preview features on. Without it, Copilot loads the plugin's skills but never starts its extension, which does the setup below and opens changesets in a canvas. Copilot remembers the setting, so after the first time plain `copilot` is enough.
+
 Then ask Copilot to **set up Moderne**. Pick a Moderne the Moderne CLI already knows, or give your Moderne URL or a Code Genome Project token. Copilot signs the CLI in. If your Moderne keeps LSTs from your machine, it also builds a GitHub organization there.
 
 ## Try it
