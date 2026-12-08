@@ -11,6 +11,7 @@
 //   ELICIT=<json>       the host shows dialogs, and answers each session.ui.elicitation with the next of these
 //                       results in turn, such as {"action":"accept","content":{...}}; past the last, it cancels
 //   STUB_MCP_FAIL=1     session.rpc.mcp's restartServer and startServer reject
+//   STUB_MCP_SERVERS=<json>  what session.rpc.mcp.list answers, as its servers (default none)
 //   STUB_ATTACH_FAIL=1  session.rpc.extensions.sendAttachmentsToMessage rejects, as a host without composer pills might
 import { appendFileSync } from "node:fs";
 
@@ -56,12 +57,21 @@ export async function joinSession(config = {}) {
         rpc: {
             // As the host does for a live session: it restarts or starts one MCP server with the config given. The
             // record keeps the server's name and URL, never its headers. STUB_MCP_FAIL plays a host that can't.
-            mcp: Object.fromEntries(["restartServer", "startServer"].map((method) => [method, async ({ serverName, config }) => {
-                if (process.env.STUB_MCP_FAIL) {
-                    throw new Error("fake: no MCP server changes in this session");
-                }
-                record({ kind: `mcp.${method}`, serverName, url: config?.url ?? null });
-            }])),
+            mcp: {
+                ...Object.fromEntries(["restartServer", "startServer"].map((method) => [method, async ({ serverName, config }) => {
+                    if (process.env.STUB_MCP_FAIL) {
+                        throw new Error("fake: no MCP server changes in this session");
+                    }
+                    record({ kind: `mcp.${method}`, serverName, url: config?.url ?? null });
+                }])),
+                // As the host does: the servers this session has, from every config, and switching one off for it.
+                async list() {
+                    return { servers: JSON.parse(process.env.STUB_MCP_SERVERS || "[]") };
+                },
+                async disable({ serverName }) {
+                    record({ kind: "mcp.disable", serverName });
+                },
+            },
             // As the host does: what an extension pushes waits in the chat box as a pill for the user's next message.
             extensions: {
                 async sendAttachmentsToMessage(params) {

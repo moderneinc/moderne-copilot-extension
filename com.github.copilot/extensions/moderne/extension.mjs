@@ -28,7 +28,7 @@ import { changesetCanvas } from "./changeset-canvas.mjs";
 import { codeGraphCanvas } from "./code-graph.mjs";
 import { cliHome, failure, findMod, kill, log, spawnMod, wentWrong } from "./host.mjs";
 import { moderneAgents } from "./agents.mjs";
-import { cliModernes, forgetOldLaunches, unbox } from "./unbox.mjs";
+import { cliModernes, forgetOldLaunches, leaveAgentItsServer, unbox } from "./unbox.mjs";
 
 const RESCAN_MS = 5_000; // watch events can be missed
 const ATTACH_TIMEOUT_MS = 120_000; // the first run of mod can download its distribution
@@ -120,6 +120,12 @@ const session = await joinSession({
     canvases: [changesetView, ...(inChat ? [] : [codeGraphCanvas(log, { getSession: () => session, cliModernes,
         adminFor: unboxer.adminFor, startAgent: agentStarter.start }), unboxer.canvas])],
 });
+
+// Inside an agent, only mod's own Moderne MCP server files the agent's recipe runs under its changeset.
+if (inChat) {
+    leaveAgentItsServer(session).then((off) => off.length > 0 && log(`left the agent mod's MCP server, without ${off.join(", ")}`),
+        (e) => log(`could not leave the agent only mod's MCP server: ${e.message}`));
+}
 
 session.on("user.message", (event) => {
     const messageId = event.data?.messageId;

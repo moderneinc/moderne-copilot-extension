@@ -3233,6 +3233,42 @@ scenarios.insideChat = async function () {
     await run2.exited;
 };
 
+// Inside an agent, mod copilot chat adds a Moderne MCP server of its own, which files the agent's runs under its
+// changeset. The one setup put in Copilot's mcp-config.json is switched off for the agent, so the model uses mod's.
+scenarios.agentKeepsModsServer = async function () {
+    const saas = "https://api.app.moderne.io/mcp";
+    const configured = {
+        "moderne-saas": { type: "http", url: saas, headers: { Authorization: "Bearer t" }, tools: ["*"] },
+        moderne: { type: "local", command: "mod", args: ["mcp"], tools: ["*"] },
+        github: { type: "http", url: "https://api.githubcopilot.com/mcp/" },
+    };
+    const listed = [
+        { name: "moderne-saas", status: "connected", source: "user", url: saas },
+        { name: "modernesaasv2", status: "connected", url: `${saas}/` },
+        { name: "moderne", status: "connected", source: "user" },
+        { name: "github", status: "connected", source: "user", url: "https://api.githubcopilot.com/mcp/" },
+    ];
+    const run = async (name, env, servers = listed) => {
+        const dir = prepare(name);
+        mkdirSync(join(dir, "home", ".copilot"), { recursive: true });
+        writeFileSync(join(dir, "home", ".copilot", "mcp-config.json"), JSON.stringify({ mcpServers: configured }));
+        const ext = startExt(dir, { STUB_MCP_SERVERS: JSON.stringify(servers), ...env });
+        await until(() => records(dir).some((r) => r.kind === "join"));
+        await new Promise((r) => setTimeout(r, 300));
+        ext.child.kill("SIGTERM");
+        await ext.exited;
+        return records(dir).filter((r) => r.kind === "mcp.disable").map((r) => r.serverName);
+    };
+    const agent = { MOD_AGENT_TOOL: "copilot chat", MOD_PARENT_CHANGESET: "20261208200314-mt20R" };
+    const inAgent = await run("agent-mcp", agent);
+    check("agent's MCP: setup's Moderne server is switched off, and only it", sameJson(inAgent, ["moderne-saas"]), inAgent);
+    const alone = await run("agent-mcp-alone", agent, listed.filter((s) => s.name !== "modernesaasv2"));
+    check("agent's MCP: with no other server at the same Moderne, as where mod added none, nothing is switched off",
+        sameJson(alone, []), alone);
+    const outside = await run("agent-mcp-outside", {});
+    check("agent's MCP: outside an agent, nothing is switched off", sameJson(outside, []), outside);
+};
+
 // --- kinds of change --------------------------------------------------------------------------------
 
 // A Gemfile.lock hunk as a recipe that moves Rack along its minor line writes it.

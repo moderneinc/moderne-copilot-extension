@@ -1605,6 +1605,9 @@ async function savedAuthServer(mod, profile) {
 // A URL without its trailing slashes, to compare two that name one place.
 const trimmed = (url) => url?.replace(/\/+$/, "") ?? null;
 
+// The address of a hosted Moderne's MCP server: its API's /mcp.
+const HOSTED_MCP = /^https:\/\/api\.([a-z0-9-]+\.)+moderne\.io\/mcp\/?$/i;
+
 // Copilot's own folder, as the Moderne CLI's installer finds it: COPILOT_HOME, then copilot or .copilot under
 // XDG_CONFIG_HOME, then ~/.copilot. The first that exists, else COPILOT_HOME or ~/.copilot.
 function copilotHome() {
@@ -1645,7 +1648,7 @@ function bindMcpConfig(url, token) {
     const authorization = `Bearer ${token}`;
     const header = (headers, name) => Object.keys(headers ?? {}).find((key) => key.toLowerCase() === name);
     const ours = Object.entries(servers).filter(([, server]) => server?.type === "http" && typeof server.url === "string" &&
-        (trimmed(server.url) === trimmed(url) || /^https:\/\/api\.([a-z0-9-]+\.)+moderne\.io\/mcp\/?$/i.test(server.url)));
+        (trimmed(server.url) === trimmed(url) || HOSTED_MCP.test(server.url)));
     const changed = [];
     for (const [name, server] of ours) {
         const headers = { ...server.headers };
@@ -1674,6 +1677,29 @@ function bindMcpConfig(url, token) {
         renameSync(tmp, file);
     }
     return changed;
+}
+
+// Inside an agent, mod copilot chat gives Copilot a Moderne MCP server of its own, which files the agent's recipe runs
+// under the agent's changeset. The hosted Moderne servers in Copilot's mcp-config.json, such as the one setup adds,
+// don't, and the model can't tell the two apart. So this switches off, for this session only, each of those that another
+// server, under another name, reaches at the same address. Where there is none, such as on a machine setup never ran
+// on, it changes nothing. Answers the names it switched off.
+export async function leaveAgentItsServer(session) {
+    let configured;
+    try {
+        configured = JSON.parse(readFileSync(join(copilotHome(), "mcp-config.json"), "utf8"))?.mcpServers;
+    } catch {
+        return [];
+    }
+    const { servers = [] } = await session.rpc.mcp.list();
+    const off = Object.entries(configured ?? {}).filter(([name, server]) => server?.type === "http" &&
+        typeof server.url === "string" && HOSTED_MCP.test(server.url) &&
+        servers.some((other) => other.name !== name && trimmed(other.url) === trimmed(server.url)))
+        .map(([name]) => name);
+    for (const serverName of off) {
+        await session.rpc.mcp.disable({ serverName });
+    }
+    return off;
 }
 
 // The API the CLI finds for a tenant on its own: api.<host>.
