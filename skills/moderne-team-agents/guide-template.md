@@ -1,6 +1,6 @@
-# Starting a mod copilot chat session
+# Starting a mod copilot chat agent
 
-Our Moderne is at {{MODERNE_URL}}. A `mod copilot chat` session is Copilot driving Moderne toward one goal, across every repository Moderne has. Sessions run on {{PLATFORM}}, so they keep going after you close your laptop.
+Our Moderne is at {{MODERNE_URL}}. A `mod copilot chat` agent is Copilot driving Moderne toward one objective, across every repository Moderne has. Agents run on {{PLATFORM}}, so they keep going after you close your laptop.
 
 ## Once: your tokens
 
@@ -12,9 +12,9 @@ You need three tokens. Put them in {{SECRET_STORE}} as described below.
 
 {{HOW_TO_STORE_SECRETS}}
 
-## Start a session
+## Start an agent
 
-Pick a goal in a sentence, such as "Upgrade every repository to Java 25, with a pull request for each repository." Then run:
+Pick an objective in a sentence, such as "Upgrade every repository to Java 25, with a pull request for each repository." Then run:
 
 ```sh
 {{START_COMMAND}}
@@ -22,10 +22,10 @@ Pick a goal in a sentence, such as "Upgrade every repository to Java 25, with a 
 
 ## Follow it
 
-- In Moderne: {{MODERNE_URL}} shows every session and what it has changed.
+- In Moderne: {{MODERNE_URL}} shows every agent and what it has changed.
 - In its terminal: {{ATTACH_COMMAND}}, then `Ctrl-b d` to leave it running.
 
-Inside the session, `/every 12h <what to do>` repeats a pass every 12 hours.
+Inside the agent's chat, `/every 12h <what to do>` repeats a pass every 12 hours.
 
 ## Stop it
 

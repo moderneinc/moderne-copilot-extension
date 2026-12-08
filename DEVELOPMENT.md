@@ -6,20 +6,33 @@ What the plugin holds, how it works, and how to test it. [README.md](README.md) 
 
 Ask Copilot to set up Moderne for a GitHub organization. The extension connects to the user's Moderne, signs the Moderne CLI in to it and builds the organization's LSTs on this machine. A canvas draws the code in 3D while Moderne parses it. Ask again to add another organization.
 
-Copilot can then start a `mod copilot chat` session that works toward one goal across every repository. It runs once or on a schedule, such as every 6 hours, in a terminal of its own. Another canvas shows the changeset it works on. Agents on the same changeset can message each other, and the extension hands each message to the Copilot session it was sent to.
+Copilot can then start an agent, a `mod copilot chat` that works toward one objective across every repository. It runs once or on a schedule, such as every 6 hours, in a terminal of its own. Another canvas shows the changeset it works on. Agents on the same changeset can message each other, and the extension hands each message to the Copilot session it was sent to.
+
+The plugin keeps three uses of Copilot apart:
+
+- A question, however many repositories it reads, or a change to the repository open in Copilot. Copilot does that itself, with the tools of Moderne's MCP server.
+- Code to change in repositories beyond that one, or an objective to keep up over time. An agent does that, in a `mod copilot chat` of its own, since the work outlives the conversation.
+- Work already underway. Copilot follows its agent and steers it, from the agent's changeset.
+
+The `moderne-agents` skill carries that rule. Copilot defers the extension's tools and the MCP server's, so the model sees only their names until it searches for one. A skill's description is always in front of it. Before it starts an agent, the tool reads which agents already work in Moderne. It starts none while one works that the model hasn't judged to be on another objective, so two agents never work toward one objective. The model names the ones it judged in `besides`. Moderne says whether each agent works, in `working`. A chat left open and idle stays RUNNING, so RUNNING alone says nothing of work.
+
+Inside a `mod copilot chat`, Copilot loads the plugin too. There `MOD_AGENT_TOOL` is set, and the extension offers only `moderne_attach` and the changeset canvas. AGENTS.md says how a chat's agent starts more agents. The extension still hands the chat its messages.
+
+What the plugin tells users names agents, their objectives and their changesets, as Moderne's own pages do. It never calls them sessions.
 
 | Kind | Name | What it is for |
 |---|---|---|
 | Tool | `moderne_unbox` | Set up Moderne, or add an organization to it |
-| Tool | `moderne_start_session` | Start a `mod copilot chat` session on this machine |
-| Tool | `moderne_attach` | Attach this Copilot session to a changeset, so other agents can message it |
+| Tool | `moderne_start_agent` | Start an agent, a `mod copilot chat`, on this machine |
+| Tool | `moderne_attach` | Follow a changeset from this Copilot session, so its agents can message it |
 | Canvas | `moderne-unbox` | Moderne being set up, step by step, and how to sign in |
 | Canvas | `moderne-code-graph` | A build, drawn in 3D as it parses |
 | Canvas | `moderne-changeset` | A changeset and the runs and searches under it, with what each changed or found, grouped by kind of change |
-| Skill | `unbox-moderne` | When and how Copilot sets up Moderne and starts sessions |
-| Skill | `moderne-sessions` | Sessions on the team's own machines, with a container image and a guide for teammates |
+| Skill | `moderne-agents` | Whether Copilot answers here, starts an agent, or follows one already working |
+| Skill | `unbox-moderne` | When and how Copilot sets up Moderne, and what comes after |
+| Skill | `moderne-team-agents` | Agents on the team's own machines, with a container image and a guide for teammates |
 | Skill | `moderne-fresh-lsts` | Keeping the LSTs current, on a schedule or on every push |
-| Skill | `moderne-changesets` | Answering what a changeset holds and what the agent behind it did |
+| Skill | `moderne-changesets` | Answering which agents work, what a changeset holds and what the agent behind it did |
 
 ## How setup works
 
@@ -34,15 +47,17 @@ Then the extension:
 2. Signs the CLI in, unless its sign-in works already. The CLI opens the sign-in page in the browser. A Moderne that the Code Genome Project starts signs people in with their GitHub account.
 3. Asks which GitHub organization to build, or whether to add another one. A Moderne that keeps no LSTs from this machine, such as a hosted one, stops here.
 4. Builds the organization in the background with `mod publish ~/moderne/<host> --sync-csv github://github.com/<org> --organization <org> --code-graph`. It clones, builds and publishes one repository at a time while the code graph canvas draws it.
-5. When the build ends, offers to open Moderne and to start a session, such as "Fix vulnerable dependencies".
+5. When the build ends, offers to open Moderne and to start an agent, such as "Fix vulnerable dependencies".
 
 Copilot gets a message as each step finishes, so it can tell the user what is happening.
 
-## Sessions
+## Agents
 
-`moderne_start_session` starts `mod copilot chat <working set> --prompt @<file>` toward a goal, in a terminal of its own. That is a new cmux tab when Copilot runs inside cmux. Otherwise it is a Ghostty or Terminal window on macOS, a Windows Terminal or console window on Windows, or the first terminal found on Linux. `MODERNE_TERMINAL` names another program.
+`moderne_start_agent` starts `mod copilot chat <working set> --prompt @<file>` toward an objective, in a terminal of its own. That is a new cmux tab when Copilot runs inside cmux. Otherwise it is a Ghostty or Terminal window on macOS, a Windows Terminal or console window on Windows, or the first terminal found on Linux. `MODERNE_TERMINAL` names another program.
 
-With `every`, such as `6h`, the session repeats through Copilot CLI's `/every`. Its prompt asks it to schedule the repeat first and do its first pass at once. Every pass lands in the same changeset, which the `moderne-changeset` canvas shows. The Copilot app lists the session once Settings → Sessions → Show Copilot CLI Sessions is on.
+With `every`, such as `6h`, the agent repeats through Copilot CLI's `/every`. Its prompt asks it to schedule the repeat first and do its first pass at once. Every pass lands in the same changeset, which the `moderne-changeset` canvas shows. The Copilot app lists the agent once Settings → Sessions → Show Copilot CLI Sessions is on.
+
+The working set is the one of the Moderne the CLI's active profile uses. A Moderne that keeps no LSTs from this machine, such as app.moderne.io, has no build there, so the tool makes the folder.
 
 ## What it changes on the machine
 
@@ -50,7 +65,7 @@ With `every`, such as `6h`, the session repeats through Copilot CLI's `/every`. 
 - In Copilot's `mcp-config.json`, the hosted Moderne MCP server is pointed at the same Moderne with the CLI's token. If there is none, one named `moderne-saas` is added. Other servers stay as they are.
 - Builds run in a working set, `~/moderne/<host>`, with a dash for each dot and colon of the Moderne's host. What `mod` writes under its `.moderne` folder says which organization it built last and whether a build is still running.
 - The output of the setup commands and of each build goes to `moderne-unbox/<host>-install.log` and `-publish.log` in the system's temporary folder. Only their owner can read that folder.
-- Under the Moderne CLI's home, `~/.moderne/cli` or `MODERNE_CLI_HOME`, `agent/started/<changeset>/` has each session's prompt and script.
+- Under the Moderne CLI's home, `~/.moderne/cli` or `MODERNE_CLI_HOME`, `agent/started/<changeset>/` has each agent's prompt and script.
 
 The extension keeps no record of its own about a Moderne. The CLI's profiles say which Modernes there are. Files that earlier versions kept under the CLI home's `dx` folder are removed when the extension starts.
 
@@ -65,7 +80,7 @@ The plugin follows [Agent Plugins 1.0](https://github.com/agentplugins/agent-plu
 | `extension.mjs` | The entry point: messages between agents, `moderne_attach`, and reading Moderne with `mod graphql` |
 | `changeset-canvas.mjs`, `changes.mjs` | The changeset canvas, and how it groups a run's changes into kinds |
 | `unbox.mjs` | `moderne_unbox` and its canvas |
-| `sessions.mjs`, `terminal.mjs` | `moderne_start_session`, and the terminal each session opens |
+| `agents.mjs`, `terminal.mjs` | `moderne_start_agent`, and the terminal each agent opens |
 | `code-graph.mjs` | The code graph canvas |
 | `host.mjs` | Finding and running `mod` |
 | `canvas-server.mjs` | The loopback server each canvas's page comes from |

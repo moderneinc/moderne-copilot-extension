@@ -1,6 +1,6 @@
 // The extension's entry point: messages between agents on a Moderne changeset, the moderne_attach tool and
-// the moderne-changeset canvas. It joins the session with the tools and canvases of unbox.mjs, sessions.mjs
-// and code-graph.mjs too.
+// the moderne-changeset canvas. It joins the session with the tools and canvases of unbox.mjs, agents.mjs
+// and code-graph.mjs too, except inside a `mod <agent> chat`.
 //
 // Messages arrive in an inbox directory that mod owns: the one in MOD_AGENT_INBOX when
 // `mod copilot chat` started Copilot, or the one the moderne_attach tool makes when it starts
@@ -27,7 +27,7 @@ import { joinSession } from "@github/copilot-sdk/extension";
 import { changesetCanvas } from "./changeset-canvas.mjs";
 import { codeGraphCanvas } from "./code-graph.mjs";
 import { cliHome, failure, findMod, kill, log, spawnMod, wentWrong } from "./host.mjs";
-import { moderneSessions } from "./sessions.mjs";
+import { moderneAgents } from "./agents.mjs";
 import { cliModernes, forgetOldLaunches, unbox } from "./unbox.mjs";
 
 const RESCAN_MS = 5_000; // watch events can be missed
@@ -92,7 +92,10 @@ let stopping = false;
 
 // The session exists only once it has joined, so the other tools and canvases read it through this.
 const unboxer = unbox(() => session);
-const sessionStarter = moderneSessions(() => session);
+const agentStarter = moderneAgents(() => session, graphql);
+// `mod <agent> chat` names itself in its agent's environment. There AGENTS.md says how the agent starts more agents, and
+// its Moderne is set up already, so the extension offers neither. It still delivers the chat's messages.
+const inChat = !!process.env.MOD_AGENT_TOOL;
 
 const changesetView = changesetCanvas({ read, webAddress, changesetIdOf, notAChangesetId, getSession: () => session });
 
@@ -108,11 +111,13 @@ const CHANGESET_INPUT = {
 const session = await joinSession({
     tools: [{
         name: "moderne_attach",
-        description: "Attach this session to a Moderne changeset so other agents on it can message you. Returns your address.",
+        description: "Follow a Moderne changeset from this conversation, so you can say what its agents have done and steer " +
+            "them, and they can message you. Returns your address.",
         parameters: CHANGESET_INPUT,
         handler: (args) => attach(args?.changeset),
-    }, unboxer.tool, sessionStarter.tool],
-    canvases: [changesetView, codeGraphCanvas(log, { getSession: () => session, cliModernes, adminFor: unboxer.adminFor, startSession: sessionStarter.start }), unboxer.canvas],
+    }, ...(inChat ? [] : [unboxer.tool, agentStarter.tool])],
+    canvases: [changesetView, ...(inChat ? [] : [codeGraphCanvas(log, { getSession: () => session, cliModernes,
+        adminFor: unboxer.adminFor, startAgent: agentStarter.start }), unboxer.canvas])],
 });
 
 session.on("user.message", (event) => {
@@ -332,14 +337,14 @@ async function closeSession({ changeset, session: id }, copilotSession) {
     failedCloses.set(address, failed);
     log(`could not close ${address} of deleted Copilot session ${copilotSession} (${failed} in a row): ${error}`);
     if (failed === WARN_AFTER_FAILED_CLOSES && !stopping) {
-        warn(`Moderne session ${address}, left by a deleted Copilot session, could not be closed: ${error}`);
+        warn(`A deleted Copilot session still follows changeset ${changeset} in Moderne. It could not stop: ${error}`);
     }
     return false;
 }
 
 // Runs `mod agent close <address> --json`, and answers with its result, or the error when it has none.
 function runClose(address) {
-    return new Promise((answer) => runMod(["agent", "close", address, "--json"], undefined, CLOSE_TIMEOUT_MS, (run) => {
+    return new Promise((answer) => runMod(["agent", "close", address, "--json"], undefined, CLOSE_TIMEOUT_MS, undefined, (run) => {
         if (run.error !== undefined) {
             return answer({ error: run.error });
         }
@@ -501,16 +506,16 @@ async function attach(changeset) {
     }
     return `Attached to changeset ${id}. Tell the user only that you are following it, and that you can say what ` +
         "has been done or change its course.\n" + SUPERVISOR + "\n\nWhat follows is for you, not the user.\n\n" +
-        `This session's address is ${address}. Messages to it arrive here as user messages. To steer a session that is ` +
-        "still running, message it with `mod agent send`, and name this address so it can answer. A session that has " +
-        "ended can't answer: the changeset holds what it did.\n\n" + howToRead(id);
+        `Your address is ${address}. Messages to it arrive here as user messages. To steer an agent that is still ` +
+        "working, message it with `mod agent send`, and name your address so it can answer. An agent that has ended " +
+        "can't answer: the changeset holds what it did.\n\n" + howToRead(id);
 }
 
 // Who the user is to the work, and so what an answer about it holds.
 const SUPERVISOR = "The user supervises this changeset's work and steers it. When they ask what has been done, answer about " +
     "the work: what changed and where, what was found, what failed, and what is left. Read that from the changeset. Leave " +
-    "out how you found it, such as the sessions on it, their addresses, the commands you ran and what was refused, unless " +
-    "the user asks how or it changes the answer.";
+    "out how you found it, such as the agents' addresses, the commands you ran and what was refused, unless the user asks " +
+    "how or it changes the answer.";
 
 // How the agent reads the changeset, its children and their message boards with mod graphql.
 function howToRead(id) {
@@ -520,7 +525,7 @@ function howToRead(id) {
         "the changesets under it, newest first: what each is, how its run went, the agents on it, and the topics " +
         "on its message board.",
         command(`-f id=${id}`, READ_CHANGESET),
-        "An agent whose tool ends in attach, like this session, is watching, not working. What the agents tried " +
+        "An agent whose tool ends in attach, like this conversation, is following, not working. What the agents tried " +
         "and found is on the message boards, one for each changeset. This reads one board, 100 messages at a " +
         "time. `-f after=<endCursor>` reads the next 100. `-F where='{\"topic\": {\"_startsWith\": \"<topic>\"}}'` " +
         "reads one topic and the topics under it.",
@@ -548,7 +553,7 @@ function resume(changeset, id) {
     address.catch((e) => {
         log(`could not pick up ${changeset}/${id}: ${e.message}`);
         if (!stopping) {
-            warn(`Moderne session ${changeset}/${id} was not picked up again: ${wentWrong(e.message) || e.message}`);
+            warn(`Stopped following changeset ${changeset}: ${wentWrong(e.message) || e.message}`);
         }
     });
 }
@@ -601,7 +606,7 @@ function start(changeset, previous) {
             watchInbox(inbox);
             remember(changeset, id);
             if (again.length && id !== previous) {
-                warn(`Moderne session ${changeset}/${previous} could not be picked up again. Messages now go to ${address}.`);
+                warn(`Following changeset ${changeset} again under a new address. Messages now go to ${address}.`);
             }
             resolve(address);
         });
@@ -616,8 +621,8 @@ function start(changeset, previous) {
             }
             log(`mod agent attach ${changeset} ended with ${signal ?? code}`);
             if (opened && !stopping) {
-                warn(`mod agent attach stopped. Messages to ${opened} wait in Moderne. ` +
-                    `Attaching to changeset ${changeset} again picks the session up.`);
+                warn(`Stopped following changeset ${changeset}. Messages to ${opened} wait in Moderne. ` +
+                    "Following it again picks them up.");
             }
         });
     });
@@ -651,7 +656,7 @@ function read(key, query, variables) {
 // The address of the Moderne the CLI uses, for the canvas's links to it. Asked once, and again after an ask that failed.
 let web = null;
 function webAddress() {
-    web ??= new Promise((resolve) => runMod(["config", "moderne", "show"], undefined, READ_TIMEOUT_MS, (run) => {
+    web ??= new Promise((resolve) => runMod(["config", "moderne", "show"], undefined, READ_TIMEOUT_MS, undefined, (run) => {
         const address = run.code === 0 ? /directed to (https?:\/\/\S+)/.exec(run.out)?.[1]?.replace(/[.,/]$/, "") ?? null : null;
         if (!address) {
             web = null;
@@ -661,14 +666,14 @@ function webAddress() {
     return web;
 }
 
-// Runs `mod graphql` with the query on stdin. Answers with the data Moderne returned and, when the
-// read fell short, why. A response can hold data and errors both.
-function graphql(query, variables) {
+// Runs `mod graphql` with the query on stdin, in the CLI profile when one is named. Answers with the data Moderne
+// returned and, when the read fell short, why. A response can hold data and errors both.
+function graphql(query, variables, profile) {
     return new Promise((resolve) => {
         const answer = (data, error) => resolve({ readAt: new Date().toISOString(), data: data ?? null, error: error ?? null });
         const started = Date.now();
         const args = Object.entries(variables).flatMap(([name, value]) => ["-f", `${name}=${value}`]);
-        runMod(["graphql", ...args, "-"], query, READ_TIMEOUT_MS, (run) => {
+        runMod(["graphql", ...args, "-"], query, READ_TIMEOUT_MS, profile ? { MODERNE_PROFILE: profile } : undefined, (run) => {
             if (run.error !== undefined) {
                 return answer(null, run.error);
             }
@@ -679,21 +684,22 @@ function graphql(query, variables) {
                 // no response printed
             }
             const errors = (response?.errors ?? []).map((e) => e.message).join("\n");
-            log(`read ${variables.id} with mod graphql in ${Date.now() - started} ms, exit ${run.code}`);
+            log(`read ${variables.id ?? "the working agents"} with mod graphql in ${Date.now() - started} ms, exit ${run.code}`);
             answer(response?.data, run.timedOut ? `Moderne did not answer within ${READ_TIMEOUT_MS / 1000} seconds.` :
                 errors || (run.code === 0 ? null : wentWrong(run.err) || `mod graphql exited with ${run.code}.`));
         });
     });
 }
 
-// Runs mod with input on stdin, and kills it once timeoutMs pass. Calls done with { error } when mod cannot
-// run, and with { code, out, err, timedOut } when it closes. Both can come, and the first is the answer.
-function runMod(args, input, timeoutMs, done) {
+// Runs mod with input on stdin and env added to this process's, and kills it once timeoutMs pass. Calls done with
+// { error } when mod cannot run, and with { code, out, err, timedOut } when it closes. Both can come, and the first
+// is the answer.
+function runMod(args, input, timeoutMs, env, done) {
     const mod = findMod();
     if (!mod) {
         return done({ error: NO_MOD });
     }
-    const child = spawnMod(mod, args);
+    const child = spawnMod(mod, args, env ? { env: { ...process.env, ...env } } : {});
     let out = "";
     let err = "";
     let timedOut = false;

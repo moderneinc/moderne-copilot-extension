@@ -6,8 +6,8 @@
 // page's script, and the Node reader that streams the run from code-graph.db to the page.
 //
 // When moderne_unbox started the build, the canvas also names the Moderne it publishes to. Once the
-// build ends, it offers to open that Moderne, and a few mod copilot chat sessions to start on it. A
-// pick starts the session as moderne_start_session does, in a terminal of its own. For a Moderne with
+// build ends, it offers to open that Moderne, and a few mod copilot chat agents to start on it. A
+// pick starts the agent as moderne_start_agent does, in a terminal of its own. For a Moderne with
 // an admin user, it copies the password too. Each GitHub organization added to that Moderne builds in
 // the same folder, so the canvas draws each in turn.
 //
@@ -24,8 +24,8 @@ const PAGE = new URL("./code-graph.html", import.meta.url);
 const SCRIPT = new URL("./vendor/code-graph.iife.js", import.meta.url);
 const READER = new URL("./vendor/code-graph-node.mjs", import.meta.url);
 
-// The sessions the canvas offers once a build ends: what the user picks, and the goal handed to the agent.
-const SESSIONS = [
+// The agents the canvas offers once a build ends: what the user picks, and the goal handed to the agent.
+const AGENTS = [
     { id: "vulnerabilities", label: "Fix vulnerable dependencies",
         goal: (org) => `Find the dependencies with known vulnerabilities in every ${org} repository and upgrade them, with a pull request for each repository.` },
     { id: "spring-boot", label: "Migrate to Spring Boot 3",
@@ -37,10 +37,10 @@ const SESSIONS = [
 /**
  * The canvas, for joinSession. `log` writes a line to the extension's log. `getSession` answers the
  * joined session, `cliModernes` the Modernes the CLI has a profile for, and `adminFor` the admin user
- * of a Moderne this process set up, by its host. `startSession` starts a session as
- * moderne_start_session does.
+ * of a Moderne this process set up, by its host. `startAgent` starts an agent as
+ * moderne_start_agent does.
  */
-export function codeGraphCanvas(log, { getSession, cliModernes, adminFor, startSession }) {
+export function codeGraphCanvas(log, { getSession, cliModernes, adminFor, startAgent }) {
     const moderneOf = new Map(); // working set -> the Moderne its build publishes to, as { id, url, host }
     // Panels showing the same working set share its server.
     const views = canvasViews((workingSet) => serve(workingSet, {
@@ -59,20 +59,20 @@ export function codeGraphCanvas(log, { getSession, cliModernes, adminFor, startS
         return { ...moderne, organization: build?.organization ?? null, buildEnded: !!build?.ended, admin: adminFor(moderne.host) };
     }
 
-    // Starts the session the user picked on the Moderne's working set, and tells the agent how that went. Its goal
+    // Starts the agent the user picked on the Moderne's working set, and tells the model how that went. Its goal
     // names the organization of the Moderne's latest build, the one the canvas drew.
     function pick(workingSet, id) {
         const launch = launchIn(workingSet);
-        const choice = SESSIONS.find((s) => s.id === id);
+        const choice = AGENTS.find((a) => a.id === id);
         if (!launch?.organization || !choice) {
             return false;
         }
         const goal = choice.goal(launch.organization);
-        startSession({ goal, workingSet, moderne: launch.id }).then((answer) => {
+        startAgent({ goal, workingSet, moderne: launch.id }).then((answer) => {
             const said = typeof answer === "string" ? answer : answer?.textResultForLlm;
-            getSession()?.send({ prompt: `[Moderne] From the code graph canvas, the user started a Moderne session: "${goal}"\n${said}`,
+            getSession()?.send({ prompt: `[Moderne] From the code graph canvas, the user asked for an agent: "${goal}"\n${said}`,
                 source: "system" }).catch((e) => log(`could not tell the agent: ${e.message}`));
-        }, (e) => log(`could not start the session: ${e.stack || e}`));
+        }, (e) => log(`could not start the agent: ${e.stack || e}`));
         return true;
     }
 
@@ -124,7 +124,7 @@ function workingSetOf(value) {
     return folder;
 }
 
-// `currentLaunch` answers the Moderne the build publishes to as it is now, and `pick` starts the session the user picked.
+// `currentLaunch` answers the Moderne the build publishes to as it is now, and `pick` starts the agent the user picked.
 async function serve(workingSet, { currentLaunch, pick }) {
     let reader;
     try {
@@ -150,7 +150,7 @@ async function respond({ req, res, url, route, fromPage, send }, { graph, curren
             openInBrowser(launch.url);
             return send(204, "text/plain", "");
         }
-        if (route === "session" && pick(url.searchParams.get("id"))) {
+        if (route === "agent" && pick(url.searchParams.get("id"))) {
             return send(204, "text/plain", "");
         }
         return false;
@@ -164,7 +164,7 @@ async function respond({ req, res, url, route, fromPage, send }, { graph, curren
             url: launch.url,
             admin: launch.admin,
             buildEnded: launch.buildEnded,
-            sessions: SESSIONS.map(({ id, label }) => ({ id, label })),
+            agents: AGENTS.map(({ id, label }) => ({ id, label })),
         } : null));
     }
     if (route === "") {

@@ -1,15 +1,25 @@
 ---
 name: moderne-changesets
-description: Answer questions about a Moderne changeset and what the agent behind it did. Covers the recipe runs and searches under it, what each changed or found, in which repositories and files, what came of it, and how many tool calls the agent made and how many went to Moderne. Use when the user asks what has been done so far, about a changeset or a mod copilot chat session's work, about a run or search in the moderne-changeset canvas, or about "this" change they have open there.
+description: Answer questions about a Moderne changeset and what the agent behind it did. Covers the recipe runs and searches under it, what each changed or found, in which repositories and files, what came of it, and how many tool calls the agent made and how many went to Moderne. Use when the user asks what has been done so far, which agents are working, about a changeset or a mod copilot chat agent's work, about a run or search in the moderne-changeset canvas, or about "this" change they have open there.
 ---
 
 # What a changeset holds
 
-A `mod copilot chat` session works toward one goal in a changeset of its own. Every recipe run and code search the agent makes is a changeset under that one. So the changesets under it are the record of what the agent did. The `moderne-changeset` canvas lists them newest first, one row for each recipe or search, with reruns folded into the row.
+A `mod copilot chat` agent works toward one objective in a changeset of its own. Every recipe run and code search the agent makes is a changeset under that one. So the changesets under it are the record of what the agent did. The `moderne-changeset` canvas lists them newest first, one row for each recipe or search, with reruns folded into the row.
+
+## Agents at work
+
+When the user asks what is running, or about work they have no changeset for, list the agents working in Moderne. A working agent's heartbeat keeps its changeset near the top of the last-updated order:
+
+    mod graphql '{ organization(id: "ε") {
+      changesets(first: 50, where: {_not: {parent: {}}}, orderBy: [{field: LAST_UPDATED_AT, direction: DESC}]) {
+        edges { organization { name } node { id name review { agents { working tool prompt startedAt user { email } heartbeat { host state } } } } } } } }'
+
+Moderne says whether each agent works in `working`. A chat left open and idle stays RUNNING but doesn't work, and its changeset has stalled: the user may want it finished. One whose `tool` ends in `attach` is a conversation following the changeset, not an agent. An agent's `prompt` says what it works toward, and `heartbeat { host }` where it runs, such as a team machine. Say what each works toward, who started it and when, in a line each. Then follow the one the user means: open the canvas on its changeset, and call `moderne_attach` with it to steer it.
 
 ## What the user has open
 
-The canvas `moderne_start_session` opens is `moderne-changeset-<changeset id>`. When you open it yourself, use that instanceId too. When the user asks about "this" change or what they are looking at, call `invoke_canvas_action` with that instanceId and the action `selection`. It answers:
+The canvas `moderne_start_agent` opens is `moderne-changeset-<changeset id>`. When you open it yourself, use that instanceId too. When the user asks about "this" change or what they are looking at, call `invoke_canvas_action` with that instanceId and the action `selection`. It answers:
 
 - the run or search open under its row, with a link to it in Moderne
 - the kind of change picked
@@ -32,11 +42,11 @@ The canvas `moderne_start_session` opens is `moderne-changeset-<changeset id>`. 
       }
     }
 
-The goal's own changeset holds the prompt the agent was given, in `review { agents { tool prompt startedAt finishedAt } }`.
+The agent's own changeset holds the prompt it was given, in `review { agents { tool prompt startedAt finishedAt } }`.
 
 ## How the agent used Moderne
 
-`toolCalls` counts the tool calls agents made on a changeset and on every changeset under it: how many reached Moderne, through its MCP server or `mod`, and what each did there. A call about a recipe run, such as starting it, waiting on it or reading its data tables, counts on that run. So the goal's changeset has the session's whole count, and each run its share:
+`toolCalls` counts the tool calls agents made on a changeset and on every changeset under it: how many reached Moderne, through its MCP server or `mod`, and what each did there. A call about a recipe run, such as starting it, waiting on it or reading its data tables, counts on that run. So the agent's own changeset has its whole count, and each run its share:
 
     query($id: ID!) {
       organization(id: "ε") {
@@ -45,7 +55,7 @@ The goal's own changeset holds the prompt the agent was given, in `review { agen
       }
     }
 
-A session run with an older Moderne CLI counts its tool calls in `total` and none in `moderne`.
+An agent run with an older Moderne CLI counts its tool calls in `total` and none in `moderne`.
 
 ## What a run changed or found: mod study
 
@@ -66,7 +76,7 @@ It prints CSV, up to 10,000 rows with `-m`. `-o <file>.csv` or `.xlsx` writes it
 
 `mod study moderne://changeset/<run id> --repositories` lists every repository the run covered and how it went there: its state, the files with results, the files changed, errors, sync status, and when it started and finished.
 
-`mod study moderne://changeset/<run id> --patches` writes each repository's whole patch to `.moderne/run/<run id>/<origin>/<path>/<branch>/fix.patch`, with a `repos.csv` beside them. Read the diffs there, all repositories at once. Run it in a folder of the session's own.
+`mod study moderne://changeset/<run id> --patches` writes each repository's whole patch to `.moderne/run/<run id>/<origin>/<path>/<branch>/fix.patch`, with a `repos.csv` beside them. Read the diffs there, all repositories at once. Run it in a scratch folder of its own.
 
 ## One repository's diffs with GraphQL
 
@@ -88,13 +98,13 @@ A search's diff changes nothing. Ask for `diff { fencedMarkerDiff }` instead, wh
 
 ## With the Moderne MCP tools
 
-When the Moderne MCP server is set up, as `moderne_unbox` does, the same results are there too. `processDataTableSql` queries a run's table by `recipeRunId`, and `fetchRecipeRunPatch` gives one repository's patch. `searchChangelog` lists commits and pull requests: give it the session's time span in `since` and `until`, and a `repository`, to see what landed.
+When the Moderne MCP server is set up, as `moderne_unbox` does, the same results are there too. `processDataTableSql` queries a run's table by `recipeRunId`, and `fetchRecipeRunPatch` gives one repository's patch. `searchChangelog` lists commits and pull requests: give it the agent's time span in `since` and `until`, and a `repository`, to see what landed.
 
 ## Answering
 
-The user supervises the work and steers it. Answer about the work: what changed and where, what was found, what failed, and what is left. Leave out how you found it, such as the sessions on the changeset, their addresses, the commands you ran and what was refused. Say that only when the user asks how, or when it changes the answer, as when Moderne could not be read.
+The user supervises the work and steers it. Answer about the work: what changed and where, what was found, what failed, and what is left. Leave out how you found it, such as the agents' addresses, the commands you ran and what was refused. Say that only when the user asks how, or when it changes the answer, as when Moderne could not be read.
 
-To learn what has been done, read the changeset. Don't ask the goal session: a session that has ended can't answer, and one that is running is busy with the work. Message it only to steer it, when the user wants to change what it does.
+To learn what has been done, read the changeset. Don't ask the agent: one that has ended can't answer, and one that is working is busy with the work. Message it only to steer it, when the user wants to change what it does.
 
 - Tell it in the order the agent worked: what it searched for, what it changed, what it checked and found nothing, and what it ran again. The newest run of a recipe is its last word, since the agent often runs a recipe again after fixing it.
 - Group the same change across repositories, as the canvas does. Write "rack 3.2.x → 3.2.9 in 8 repositories", not 8 diffs.

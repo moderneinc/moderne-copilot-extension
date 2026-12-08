@@ -6,7 +6,7 @@
   look. On a dark theme it paints H3's black itself. On a light one it takes deeper hues on the
   Copilot app's ground.
   When moderne_unbox started the build, the moderne route names the Moderne it publishes to. Once the
-  build ends, a panel at the bottom offers to open it, and a few mod copilot chat sessions to start.
+  build ends, a panel at the bottom offers to open it, and a few mod copilot chat agents to start.
   For a Moderne with an admin user, it also copies the password. The panel hides while the next
   organization's build runs in the same folder.
 -->
@@ -69,11 +69,11 @@
   }
   button.primary { background: var(--cg-action); border-color: var(--cg-action); color: var(--cg-on-action); }
   button.quiet { border-color: transparent; color: var(--text-color-muted, var(--cg-muted)); padding-left: 0; padding-right: 0; }
-  #sessions { display: flex; flex-direction: column; gap: 4px; }
-  #sessions h2 { margin: 4px 0 0; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--text-color-muted, var(--cg-muted)); }
-  #sessions button { text-align: left; border-color: transparent; padding: 4px 0; font-weight: 400; }
-  #sessions button::after { content: " \2192"; color: var(--text-color-muted, var(--cg-muted)); }
-  #sessions button:hover { text-decoration: underline; text-underline-offset: 3px; }
+  #agents { display: flex; flex-direction: column; gap: 4px; }
+  #agents h2 { margin: 4px 0 0; font-size: 12px; line-height: 16px; font-weight: 500; color: var(--text-color-muted, var(--cg-muted)); }
+  #agents button { text-align: left; border-color: transparent; padding: 4px 0; font-weight: 400; }
+  #agents button::after { content: " \2192"; color: var(--text-color-muted, var(--cg-muted)); }
+  #agents button:hover { text-decoration: underline; text-underline-offset: 3px; }
 </style>
 </head>
 <body>
@@ -83,8 +83,8 @@
     <button type="button" class="primary" id="open">Open Moderne</button>
     <button type="button" class="quiet" id="copy" hidden>Copy the admin password</button>
   </div>
-  <div id="sessions">
-    <h2>Start a session</h2>
+  <div id="agents">
+    <h2>Start an agent</h2>
   </div>
 </div>
 <script src="code-graph.iife.js"></script>
@@ -108,12 +108,12 @@
   // The graph keeps the space above the panel, so the panel never covers the sphere.
   const fit = () => ($("graph").style.bottom = $("next").hidden ? "" : `${$("next").offsetHeight}px`);
   function setUpNext() {
-    for (const { id, label } of moderne.sessions ?? []) {
+    for (const { id, label } of moderne.agents ?? []) {
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = label;
-      button.addEventListener("click", () => post(`session?id=${encodeURIComponent(id)}`));
-      $("sessions").append(button);
+      button.addEventListener("click", () => post(`agent?id=${encodeURIComponent(id)}`));
+      $("agents").append(button);
     }
     $("open").addEventListener("click", () => post("open"));
     $("copy").addEventListener("click", async () => {

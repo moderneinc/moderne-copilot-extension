@@ -1,11 +1,11 @@
 ---
 name: unbox-moderne
-description: Unbox a Moderne for a GitHub organization, or add another organization to it. Finds the Moderne DX of the user's Code Genome Project token, or connects to the Moderne the user already has, sets up the Moderne CLI for it, builds the organization's LSTs on this machine and draws the build. Use when the user asks to unbox, set up, initialize, create, start or provision Moderne, or Moderne DX, for a GitHub organization, or to add an organization to their Moderne. Also use it when the user asks for a Moderne session on this machine, including one that repeats, such as "every 6 hours" or "keep watching".
+description: Unbox a Moderne for a GitHub organization, or add another organization to it. Finds the Moderne DX of the user's Code Genome Project token, or connects to the Moderne the user already has, sets up the Moderne CLI for it, builds the organization's LSTs on this machine and draws the build. Use when the user asks to unbox, set up, initialize, create, start or provision Moderne, or Moderne DX, for a GitHub organization, or to add an organization to their Moderne.
 ---
 
 # Unbox a Moderne
 
-Moderne is what `mod copilot chat` sessions drive to change code across many repositories at once. Each customer has a Moderne of their own, such as `https://acme.moderne.io`. The Code Genome Project starts it the first time the customer unboxes, and finds it after that. Unboxing fills it with the LSTs of one or more GitHub organizations, built on this machine. Use the address the tool reports.
+Moderne is what `mod copilot chat` agents drive to change code across many repositories at once. Each customer has a Moderne of their own, such as `https://acme.moderne.io`. The Code Genome Project starts it the first time the customer unboxes, and finds it after that. Unboxing fills it with the LSTs of one or more GitHub organizations, built on this machine. Use the address the tool reports.
 
 ## Start it
 
@@ -57,24 +57,18 @@ For a token, the message that says Moderne is up says how the user signs in to M
 
 The first build takes a while, so use the time. Ask the user two things, one at a time:
 
-- Does their team want long-lived `mod copilot chat` sessions on machines of their own? The `moderne-sessions` skill covers that.
+- Does their team want `mod copilot chat` agents on machines of their own? The `moderne-team-agents` skill covers that.
 - Should the LSTs stay fresh as commits land? The `moderne-fresh-lsts` skill covers that.
 
 The first build's message reminds you. Later builds don't.
 
 ## When it is done
 
-The code graph canvas offers to open Moderne in the browser. It also offers a few `mod copilot chat` sessions to start, such as fixing vulnerable dependencies. For a Moderne with an admin user, it copies the password too. When the user picks a session, the extension starts it as `moderne_start_session` does. A message from the extension says where it started and how to watch it. Relay it.
+The code graph canvas offers to open Moderne in the browser. It also offers a few agents to start, such as fixing vulnerable dependencies. For a Moderne with an admin user, it copies the password too. When the user picks one, the extension starts it as `moderne_start_agent` does. A message from the extension says where it started and how to watch it, or that agents already work in Moderne. Act on it as on the tool's answer.
 
-## Start a Moderne session
+## Start an agent
 
-When the user asks for a Moderne session, call `moderne_start_session` with the goal in their words. That includes a session that repeats or keeps watching, such as "watch for vulnerabilities every 6 hours". Pass `every` for it, such as `6h`. Never use Copilot's own child sessions or scheduled tasks for a Moderne session.
-
-The tool starts `mod copilot chat` on this machine in a terminal of its own, so the session is Moderne's and keeps running. Its first pass runs at once. A session with `every` then repeats on that interval. It uses the working set and the CLI profile of the Moderne the CLI's active profile uses, where the tool built. Pass `moderne`, a profile's name, for another Moderne, or `workingSet` when the user names another folder.
-
-Relay what the tool answers. It says where the session runs. It names the changeset the session's passes fill, and opens the `moderne-changeset` canvas on it. The first time, it also says how to watch the session in the Copilot app. Give the user those steps once.
-
-A session that must outlive this laptop belongs on a team machine. The `moderne-sessions` skill covers that.
+Once Moderne is set up, the user can ask about its organizations or ask for changes across them. The `moderne-agents` skill says which to do here and when to start an agent.
 
 ## If something fails
 

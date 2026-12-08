@@ -32,27 +32,26 @@ Then ask Copilot to **set up Moderne**. Pick a Moderne the Moderne CLI already k
 
 ## Try it
 
-When Copilot asks which Moderne to set up, enter `app.moderne.io`. Then `mod copilot chat` works toward one goal across every repository in a Moderne organization:
+When Copilot asks which Moderne to set up, enter `app.moderne.io`. Then ask Copilot about the code in one of its organizations, such as Financial Services, or ask it to change that code.
+
+**Ask a question.** Copilot answers in the conversation, with Moderne's search and recipes across every repository.
+
+- *Which versions of jackson-databind do the Financial Services repositories use?*
+- *Which Financial Services repositories still use JUnit 4?*
+
+**Change code.** Copilot starts an agent that works on the change across every repository, in a terminal of its own. It files its work under a changeset in Moderne, for you to review. Nothing is committed.
+
+- *Upgrade all of the Financial Services repositories to Java 25.*
+- *Find the Financial Services repositories exposed to Java4Shell and fix them.*
+- *Fix the vulnerable dependencies in Financial Services without crossing a major version, and tell me what still needs a major upgrade.*
+
+**Follow it.** Ask how the work is going, such as *What has the Java 25 upgrade changed so far?* Copilot reads the agent's changeset and tells you. You can also redirect the agent while it works.
+
+Without the Copilot app, `mod copilot chat` starts the same agent from a terminal:
 
 ```sh
-mod copilot chat ~/moderne/work --org "Financial Services" --prompt "<prompt>"
+mod copilot chat ~/moderne/work --org "Financial Services" --prompt "Upgrade all of these repositories to Java 25."
 ```
-
-Each run files its work under a changeset in Moderne, for you to review. Nothing is committed. These prompts worked well.
-
-**Change code**
-
-- *Upgrade all of these repositories to Java 25.*
-
-**Fix vulnerabilities**
-
-- *Find the repositories exposed to Java4Shell and fix them.*
-- *Fix the vulnerable dependencies in these repositories without crossing a major version, and tell me what still needs a major upgrade.*
-
-**Search and understand**
-
-- *Which versions of jackson-databind do these repositories use?*
-- *Which repositories still use JUnit 4?*
 
 ## More
 
