@@ -85,7 +85,7 @@ The plugin follows [Agent Plugins 1.0](https://github.com/agentplugins/agent-plu
 | `host.mjs` | Finding and running `mod` |
 | `canvas-server.mjs` | The loopback server each canvas's page comes from |
 | `*.html` | The canvases' pages |
-| `no-dashboard-available.svg` | moderne-ui's DevCenter drawing, which the changeset canvas shows until something has run |
+| `drawings/` | Moderne's empty state drawings, which the changeset canvas shows until something has run |
 | `vendor/` | The code graph drawing, from [@moderneinc/code-graph](https://www.npmjs.com/package/@moderneinc/code-graph) |
 
 It uses these Copilot SDK features:

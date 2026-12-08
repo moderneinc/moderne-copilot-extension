@@ -6,7 +6,7 @@
 // Moderne serves the files of only the first repository a GraphQL operation reaches (every other one answers none,
 // with a count of 0), so a peek reads the repositories a run changed in one operation, then each one's files in an
 // operation of its own, a few at a time.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { CanvasError, createCanvas } from "@github/copilot-sdk/extension";
 import { canvasViews, serveCanvas } from "./canvas-server.mjs";
 import { startedOn } from "./agents.mjs";
@@ -15,8 +15,8 @@ import { kindsOfChange } from "./changes.mjs";
 
 const CANVAS_ID = "moderne-changeset";
 const PAGE = new URL("./canvas.html", import.meta.url);
-// moderne-ui's drawing for DevCenter with no runs yet, which the page shows while nothing has run under the changeset.
-const DRAWING = new URL("./no-dashboard-available.svg", import.meta.url);
+// Moderne's empty state drawings, one of which the page shows while nothing has run under the changeset.
+const DRAWINGS = new URL("./drawings/", import.meta.url);
 const GROUPED = 40; // the repositories a peek reads the files of, to group their changes
 const READS_AT_ONCE = 4;
 const DIFF_CHARS = 64_000; // a longer diff is cut at a line, for the page's sake
@@ -132,7 +132,7 @@ export function changesetCanvas({ read, webAddress, changesetIdOf, notAChangeset
         }
         if (route === "") {
             return send(200, "text/html; charset=utf-8",
-                readFileSync(PAGE, "utf8").replace("<!-- drawing -->", () => readFileSync(DRAWING, "utf8").trim()));
+                readFileSync(PAGE, "utf8").replace("<!-- drawings -->", drawings));
         }
         if (route === "changeset") {
             const [answer, web] = await Promise.all([read(`changeset ${id}`, CHANGESET, { id }), webAddress()]);
@@ -328,6 +328,11 @@ export function changesetCanvas({ read, webAddress, changesetIdOf, notAChangeset
             views.close(instanceId);
         },
     });
+}
+
+function drawings() {
+    return readdirSync(DRAWINGS).filter((file) => file.endsWith(".svg"))
+        .map((file) => readFileSync(new URL(file, DRAWINGS), "utf8").trim()).join("\n");
 }
 
 // How Copilot reads the rest of a run: its data tables, rather than GraphQL a repository at a time.
