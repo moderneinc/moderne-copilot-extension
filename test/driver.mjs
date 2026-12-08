@@ -892,8 +892,9 @@ scenarios.canvasServe = async function () {
     const page = await get(url);
     check("canvas: serves the page", page.status === 200 && page.headers["content-type"] === "text/html; charset=utf-8" &&
         page.body.includes("<title>Moderne changeset</title>"), page.status);
-    check("canvas: the page carries the drawing it shows while nothing has run", /<template id="drawing"><svg [^>]*viewBox=/.test(page.body) &&
-        !page.body.includes("<!-- drawing -->"), page.body.match(/<template id="drawing">.{0,80}/)?.[0]);
+    const drawn = [...page.body.matchAll(/<svg [^>]*data-drawing="([a-z]+)"/g)].map((m) => m[1]);
+    const shown = [...page.body.match(/const BLANK = \{([\s\S]*?)\n\};/)[1].matchAll(/: \["([a-z]+)"/g)].map((m) => m[1]);
+    check("canvas: the page carries a drawing for every state with nothing run", shown.length === 9 && shown.every((d) => drawn.includes(d)), { shown, drawn });
     check("canvas: no-store, nosniff, no-referrer, and no CORS headers", page.headers["cache-control"] === "no-store" &&
         page.headers["x-content-type-options"] === "nosniff" && page.headers["referrer-policy"] === "no-referrer" &&
         !Object.keys(page.headers).some((h) => h.startsWith("access-control")), page.headers);
@@ -1624,7 +1625,7 @@ async function changesetPage(answer) {
     const script = readFileSync(join(SRC, "canvas.html"), "utf8").match(/<script>([\s\S]*?)<\/script>/)[1];
     class Node {
         children = [];
-        content = { firstElementChild: null };
+        content = { querySelector: () => null };
         dataset = {};
         style = {};
         classList = { add() {}, remove() {}, toggle() {} };

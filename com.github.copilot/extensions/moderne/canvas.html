@@ -37,6 +37,7 @@
     --del-bg: #fde8e8; --del-fg: #8a1f1f;
     --add-bg: #e3f5e8; --add-fg: #1d5e34;
     --hit-bg: #fff1b8;
+    --drawing: #1d5738; --on-light: inline; --on-dark: none;
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-color-mode="light"]):not([data-theme-tone="light"]) {
@@ -47,6 +48,7 @@
       --error-fg: #fa826f; --error-solid: #eb4b2d; --neutral-solid: #6e6e7e; --canceled-solid: #948876; --queued-solid: #a07deb;
       --del-bg: rgba(250, 130, 111, 0.14); --del-fg: #fa9c8c; --add-bg: rgba(48, 242, 132, 0.12); --add-fg: #6ee7a4;
       --hit-bg: rgba(232, 186, 76, 0.3);
+      --drawing: #62a2ff; --on-light: none; --on-dark: inline;
     }
   }
   :root[data-color-mode="dark"], :root[data-theme-tone="dark"] {
@@ -57,6 +59,7 @@
     --error-fg: #fa826f; --error-solid: #eb4b2d; --neutral-solid: #6e6e7e; --canceled-solid: #948876; --queued-solid: #a07deb;
     --del-bg: rgba(250, 130, 111, 0.14); --del-fg: #fa9c8c; --add-bg: rgba(48, 242, 132, 0.12); --add-fg: #6ee7a4;
     --hit-bg: rgba(232, 186, 76, 0.3);
+    --drawing: #62a2ff; --on-light: none; --on-dark: inline;
   }
   :root {
     --surface: var(--background-color-default, var(--mc-bg));
@@ -121,10 +124,12 @@
   .item.dim .name, .item.dim .l2 { color: var(--faint); }
   .older { padding: 8px 0 0 var(--gutter); font-size: 12px; }
 
-  /* Nothing has run yet: moderne-ui's DevCenter drawing in the middle of the pane, and what the agent is doing. */
+  /* Nothing has run yet: a drawing of what the agent is doing in the middle of the pane, and the same in words. */
   .blank { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
     min-height: calc(100vh - 110px); padding: 0 0 8vh 16px; text-align: center; }
-  .blank svg { height: 150px; width: auto; max-width: 80%; margin-bottom: 14px; color: var(--ink); }
+  .blank svg { height: auto; max-width: 80%; margin-bottom: 14px; color: var(--drawing); }
+  .blank .on-light { display: var(--on-light); }
+  .blank .on-dark { display: var(--on-dark); }
   .blank h2 { margin: 0; font-size: 15px; line-height: 22px; font-weight: 600; }
   .blank p { max-width: 300px; color: var(--muted); text-wrap: balance; }
 
@@ -183,7 +188,7 @@
 <p id="sub" class="sub" role="status"></p>
 <p id="error" class="error" hidden></p>
 <main id="main"></main>
-<template id="drawing"><!-- drawing --></template>
+<template id="drawings"><!-- drawings --></template>
 <script>
 "use strict";
 
@@ -709,17 +714,18 @@ function subOf(node, organization, children) {
   return parts.flatMap((p, i) => (i ? [" · ", p] : [p])).flat(Infinity).filter(Boolean);
 }
 
-// What the agents on the changeset are doing, as a headline and a line under it, for a changeset nothing has run under.
+// What the agents on the changeset are doing, as a drawing, a headline and a line under it, for a changeset nothing has
+// run under.
 const BLANK = {
-  starting: ["The agent is starting", "If its window asks a question, answer it there."],
-  unstarted: ["The agent hasn't started", "Its window may be waiting for an answer, or was closed."],
-  missing: ["No changeset", "Moderne has none with this id that you can see."],
-  working: ["Nothing has run yet", "The agent is working. Its recipe runs and searches show here as it starts them."],
-  stalled: ["Nothing has run yet", "The agent hasn't made progress in five minutes."],
-  waiting: ["Nothing has run yet", "The agent is waiting for an answer in its own window."],
-  away: ["Nothing has run yet", "The agent stopped. Messages wait for it until it resumes."],
-  ended: ["Nothing ran", "The agent ended without running a recipe or a search."],
-  none: ["Nothing has run yet", "Recipe runs and searches under this changeset show here."],
+  starting: ["working", "The agent is starting", "If its window asks a question, answer it there."],
+  unstarted: ["asking", "The agent hasn't started", "Its window may be waiting for an answer, or was closed."],
+  missing: ["missing", "No changeset", "Moderne has none with this id that you can see."],
+  working: ["working", "Nothing has run yet", "The agent is working. Its recipe runs and searches show here as it starts them."],
+  stalled: ["tangled", "Nothing has run yet", "The agent hasn't made progress in five minutes."],
+  waiting: ["asking", "Nothing has run yet", "The agent is waiting for an answer in its own window."],
+  away: ["asleep", "Nothing has run yet", "The agent stopped. Messages wait for it until it resumes."],
+  ended: ["searching", "Nothing ran", "The agent ended without running a recipe or a search."],
+  none: ["asleep", "Nothing has run yet", "Recipe runs and searches under this changeset show here."],
 };
 
 function agentsNow(node) {
@@ -735,8 +741,8 @@ function startingFor() {
 }
 
 function blank(state) {
-  const [title, line] = BLANK[state];
-  const drawing = $("drawing").content.firstElementChild?.cloneNode(true);
+  const [name, title, line] = BLANK[state];
+  const drawing = $("drawings").content.querySelector(`[data-drawing="${name}"]`)?.cloneNode(true);
   drawing?.setAttribute("aria-hidden", "true");
   return h("div", { class: "blank" }, drawing || "", h("h2", null, title), h("p", null, line));
 }
