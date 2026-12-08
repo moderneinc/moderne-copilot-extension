@@ -1,6 +1,6 @@
 ---
 name: moderne-fresh-lsts
-description: Keep a Moderne's LSTs fresh as commits land, so mod copilot chat sessions and searches see today's code. Either a long-lived session republishes each GitHub organization on a schedule with /every, or a GitHub Actions workflow builds a repository's LST on every push to its default branch. Use when the user asks how to keep Moderne up to date, or after a first build.
+description: Keep a Moderne's LSTs fresh as commits land, so mod copilot chat agents and searches see today's code. Either an agent republishes each GitHub organization on a schedule with /every, or a GitHub Actions workflow builds a repository's LST on every push to its default branch. Use when the user asks how to keep Moderne up to date, or after a first build.
 ---
 
 # Keep the LSTs fresh
@@ -9,14 +9,14 @@ Moderne works from LSTs, which are built from the code as it was at a commit. Wh
 
 Ask the user which fits, one question at a time. Recommend the schedule first, since it needs nothing in the repositories.
 
-## On a schedule, from a session
+## On a schedule, from an agent
 
-A long-lived `mod copilot chat` session republishes each organization every 12 hours. `mod publish` skips a repository whose default branch hasn't moved since its last LST, so a pass costs little when little changed.
+A `mod copilot chat` agent republishes each organization every 12 hours. `mod publish` skips a repository whose default branch hasn't moved since its last LST, so a pass costs little when little changed.
 
-Each GitHub organization is its own listing. `mod publish <folder> --sync-csv github://github.com/<org> --organization <org>` refreshes that organization's repositories. Moderne keeps the other organizations' rows in its list, and `mod` reads that whole list back, so `--organization` keeps the build to this one. So a refresh names each organization the Moderne holds. Either run the command once for each organization, or give one `/every` goal that lists them all. Never run `--sync-csv` without a listing to mean all of them. In a folder that built before, it rebuilds only the organization that folder built last.
+Each GitHub organization is its own listing. `mod publish <folder> --sync-csv github://github.com/<org> --organization <org>` refreshes that organization's repositories. Moderne keeps the other organizations' rows in its list, and `mod` reads that whole list back, so `--organization` keeps the build to this one. So a refresh names each organization the Moderne holds. Either run the command once for each organization, or give one `/every` objective that lists them all. Never run `--sync-csv` without a listing to mean all of them. In a folder that built before, it rebuilds only the organization that folder built last.
 
-1. The session runs on a machine that stays up. The `moderne-sessions` skill sets one up. On this machine it works only while the machine is awake. Moderne takes LSTs only from accounts with the `lst:publish` scope, so that machine's Moderne CLI signs in with such an account's token.
-2. Start the session with this as its goal, filling in the folder and the organizations. `moderne_unbox` named them when it said what the Moderne has.
+1. The agent runs on a machine that stays up. The `moderne-team-agents` skill sets one up. On this machine it works only while the machine is awake. Moderne takes LSTs only from accounts with the `lst:publish` scope, so that machine's Moderne CLI signs in with such an account's token.
+2. Start the agent with this as its objective, filling in the folder and the organizations. `moderne_unbox` named them when it said what the Moderne has.
 
    ```
    Keep the LSTs of these GitHub organizations fresh: <org>, <org>.
@@ -24,9 +24,9 @@ Each GitHub organization is its own listing. `mod publish <folder> --sync-csv gi
    Then say which repositories failed to build, and why, in a sentence each.
    ```
 
-3. In the session, run `/every 12h` with the same goal, so it repeats.
+3. Have it repeat every 12 hours: `every: "12h"` on `moderne_start_agent` on this machine, or `/every 12h` with the same objective in the agent's chat on a team machine.
 
-The folder is the one the builds used, `~/moderne/<name>`, or any folder on the session's machine. One folder serves every organization, since a publish clones and deletes one repository at a time. A repository an organization's listing no longer has drops out of Moderne on its next pass. When the user adds an organization to Moderne, add it to the goal too.
+The folder is the one the builds used, `~/moderne/<name>`, or any folder on the agent's machine. One folder serves every organization, since a publish clones and deletes one repository at a time. A repository an organization's listing no longer has drops out of Moderne on its next pass. When the user adds an organization to Moderne, add it to the objective too.
 
 ## On every push, from GitHub Actions
 

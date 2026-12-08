@@ -1029,8 +1029,8 @@ export function unbox(session) {
         await openCodeGraph(record);
         return `The build of ${organization} started on this machine: ${build.command}. ` +
             "The moderne-code-graph canvas draws it as it parses. It takes about a minute for each repository." + (first
-            ? " While it runs, ask the user whether they want their team to run long-lived mod copilot chat sessions on machines " +
-              "of their own, and whether to keep the LSTs fresh as commits land. The moderne-sessions and moderne-fresh-lsts skills say how."
+            ? " While it runs, ask the user whether they want their team to run mod copilot chat agents on machines of their " +
+              "own, and whether to keep the LSTs fresh as commits land. The moderne-team-agents and moderne-fresh-lsts skills say how."
             : "");
     }
 
@@ -1042,7 +1042,7 @@ export function unbox(session) {
         }
         tell(code === 0 || summary
             ? [`The build of ${build.organization} finished.`, summary, `Moderne at ${record.url} now has the organization's LSTs.`,
-                "The code graph canvas offers to open Moderne or start a mod copilot chat session."].filter(Boolean).join(" ")
+                "The code graph canvas offers to open Moderne or start an agent."].filter(Boolean).join(" ")
             : `The build of ${build.organization} stopped with exit code ${code}. Its log is ${build.log}.`);
     }
 

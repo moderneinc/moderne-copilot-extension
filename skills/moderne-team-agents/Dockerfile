@@ -1,7 +1,7 @@
-# A machine for long-lived mod copilot chat sessions against one Moderne.
-# Build:  docker build -t moderne-sessions .
+# A machine for mod copilot chat agents that run for days against one Moderne.
+# Build:  docker build -t moderne-agents .
 # Start:  docker run -d --name moderne-<who> -e MOD_TENANT_AUTHORIZATION -e COPILOT_GITHUB_TOKEN -e GH_TOKEN \
-#           -e GOAL="Upgrade every repository to Java 25" moderne-sessions
+#           -e GOAL="Upgrade every repository to Java 25" moderne-agents
 # Attach: docker exec -it moderne-<who> tmux attach -t moderne
 FROM ubuntu:24.04
 
@@ -19,7 +19,7 @@ RUN curl -fsSL https://deb.nodesource.com/setup_24.x | bash - \
  && npm install -g @github/copilot \
  && rm -rf /var/lib/apt/lists/*
 
-# Build tools the repositories need go here, such as a JDK, Maven or Gradle. Sessions build and test what
+# Build tools the repositories need go here, such as a JDK, Maven or Gradle. Agents build and test what
 # they change. The Moderne CLI downloads JDKs that are missing, but builds are faster with the usual one here.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends openjdk-21-jdk-headless maven \

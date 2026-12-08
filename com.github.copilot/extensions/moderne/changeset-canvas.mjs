@@ -233,7 +233,7 @@ export function changesetCanvas({ read, webAddress, changesetIdOf, notAChangeset
         const id = panels.get(instanceId);
         if (!id) {
             throw new CanvasError("not_open", `No ${CANVAS_ID} canvas is open as ${instanceId}. ` +
-                `The canvas the moderne_start_session tool opens is ${CANVAS_ID}-<changeset id>.`);
+                `The canvas the moderne_start_agent tool opens is ${CANVAS_ID}-<changeset id>.`);
         }
         return answerFor(id);
     }
@@ -298,7 +298,7 @@ export function changesetCanvas({ read, webAddress, changesetIdOf, notAChangeset
         displayName: "Moderne changeset",
         description: "A Moderne changeset and the changesets under it: what each recipe run changed and each search found, " +
             "grouped by kind of change, with links to Moderne. Open it with the instanceId " +
-            `${CANVAS_ID}-<changeset id>, as moderne_start_session does.`,
+            `${CANVAS_ID}-<changeset id>, as moderne_start_agent does.`,
         inputSchema: {
             type: "object",
             properties: { changeset: { type: "string", description: "The changeset id, such as 20261027120000-AbCdE." } },

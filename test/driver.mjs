@@ -294,8 +294,8 @@ scenarios.nothingWithoutInbox = async function () {
     const run = startExt(dir, {});
     await sleep(800);
     const join_ = records(dir).find((r) => r.kind === "join");
-    check("idle: registers three tools, moderne_attach, moderne_unbox and moderne_start_session",
-        sameJson(join_?.tools.map((t) => t.name), ["moderne_attach", "moderne_unbox", "moderne_start_session"]), join_);
+    check("idle: registers three tools, moderne_attach, moderne_unbox and moderne_start_agent",
+        sameJson(join_?.tools.map((t) => t.name), ["moderne_attach", "moderne_unbox", "moderne_start_agent"]), join_);
     check("idle: no hooks or other session config", JSON.stringify(join_?.configKeys) === JSON.stringify(["tools", "canvases"]), join_?.configKeys);
     check("idle: no tool skips permission", join_?.tools.every((t) => t.skipPermission === undefined), join_?.tools);
     console.log(`      (tool: ${JSON.stringify(join_?.tools[0])})`);
@@ -319,9 +319,9 @@ scenarios.attach = async function () {
     const [first, second] = tools(dir);
     const address = `${CS}/20261111150000-FaKe1`;
     check("attach: tells the agent what to tell the user, then its address", first?.result?.startsWith(`Attached to changeset ${CS}. Tell the user only`) &&
-        first.result.includes(`What follows is for you, not the user.\n\nThis session's address is ${address}.`), first);
+        first.result.includes(`What follows is for you, not the user.\n\nYour address is ${address}.`), first);
     check("attach: says messages arrive as user messages and to name the address",
-        /arrive here as user messages/.test(first?.result) && /`mod agent send`, and name this address/.test(first?.result), first?.result);
+        /arrive here as user messages/.test(first?.result) && /`mod agent send`, and name your address/.test(first?.result), first?.result);
     check("attach: says the user supervises the work, so answers are about the work and not how they were found",
         /The user supervises this changeset's work and steers it\./.test(first?.result) && /Leave out how you found it/.test(first?.result), first?.result);
     check("attach: says how to read the changeset and its boards with mod graphql",
@@ -443,8 +443,8 @@ scenarios.attachEndsOnItsOwn = async function () {
     await until(() => records(dir).some((r) => r.kind === "log"));
     const log = records(dir).find((r) => r.kind === "log");
     check("ends on its own: a warning says messages wait in Moderne, not that the session ended",
-        log?.message === `mod agent attach stopped. Messages to ${CS}/20261111150000-FaKe1 wait in Moderne. ` +
-        `Attaching to changeset ${CS} again picks the session up.` && log.options.level === "warning", log);
+        log?.message === `Stopped following changeset ${CS}. Messages to ${CS}/20261111150000-FaKe1 wait in Moderne. ` +
+        "Following it again picks them up." && log.options.level === "warning", log);
     console.log(`      (warning: ${JSON.stringify(log?.message)})`);
     check("ends on its own: the record keeps the session", sameJson(sessionsIn(recordOf(dir, undefined, "harness")),
         [{ changeset: CS, session: "20261111150000-FaKe1" }]), existsSync(recordOf(dir, undefined, "harness")));
@@ -541,7 +541,7 @@ scenarios.recordAndPickUp = async function () {
     const first = startExt(dir, { HARNESS_SESSION_ID: COPILOT_SESSION, CALL_TOOL: JSON.stringify([{ changeset: CS }]) });
     await until(() => tools(dir).length === 1, WAIT);
     const address = `${CS}/${FAKE1}`;
-    check("record: the tool returns the address", tools(dir)[0]?.result?.includes(`This session's address is ${address}.`), tools(dir)[0]);
+    check("record: the tool returns the address", tools(dir)[0]?.result?.includes(`Your address is ${address}.`), tools(dir)[0]);
     check("record: the first attach opens a new session, with no --session",
         sameJson(fakeStarts(dir)[0]?.slice(0, 4), ["agent", "attach", CS, "--inbox"]), fakeStarts(dir));
     check("record: written for the Copilot session once attach opened it",
@@ -604,12 +604,12 @@ scenarios.recordUpdatedWhenPickUpFails = async function () {
         sameJson(recorded, [{ changeset: CS, session: FAKE2 }, { changeset: CS2, session: FAKE2 }]), recorded);
     const warnings = records(dir).filter((r) => r.kind === "log").map((r) => r.message).sort();
     check("new session: the timeline says the address changed",
-        warnings.includes(`Moderne session ${CS}/${FAKE1} could not be picked up again. Messages now go to ${CS}/${FAKE2}.`) &&
+        warnings.includes(`Following changeset ${CS} again under a new address. Messages now go to ${CS}/${FAKE2}.`) &&
         records(dir).filter((r) => r.kind === "log").every((r) => r.options.level === "warning"), warnings);
     console.log(`      (warning: ${JSON.stringify(warnings[0])})`);
     check("new session: mod's reason is logged", run.stderr.includes(`mod: Unable to pick up session ${FAKE1}: it ended CANCELED. Opening a new session.`), run.stderr);
     check("new session: moderne_attach answers the new address, with no other mod",
-        tools(dir)[0]?.result?.includes(`This session's address is ${CS}/${FAKE2}.`) && fakeStarts(dir).length === 2, { tool: tools(dir)[0], starts: fakeStarts(dir) });
+        tools(dir)[0]?.result?.includes(`Your address is ${CS}/${FAKE2}.`) && fakeStarts(dir).length === 2, { tool: tools(dir)[0], starts: fakeStarts(dir) });
     run.child.stdin.end();
     await run.exited;
 };
@@ -622,11 +622,11 @@ scenarios.pickUpFailsThenAttachTriesAgain = async function () {
     await until(() => tools(dir).length === 1, WAIT);
     const log = records(dir).find((r) => r.kind === "log");
     check("pick up fails: the timeline says why, in mod's own words",
-        log?.message === `Moderne session ${CS}/${FAKE1} was not picked up again: Unable to read the sessions on changeset ${CS}` &&
+        log?.message === `Stopped following changeset ${CS}: Unable to read the sessions on changeset ${CS}` &&
         log.options.level === "warning", log);
     check("pick up fails: moderne_attach later picks the recorded session up",
         fakeStarts(dir).length === 2 && fakeStarts(dir).every((a) => a[3] === "--session" && a[4] === FAKE1) &&
-        tools(dir)[0]?.result?.includes(`This session's address is ${CS}/${FAKE1}.`), { starts: fakeStarts(dir), tool: tools(dir)[0] });
+        tools(dir)[0]?.result?.includes(`Your address is ${CS}/${FAKE1}.`), { starts: fakeStarts(dir), tool: tools(dir)[0] });
     check("pick up fails: the record stays", sameJson(sessionsIn(recordOf(dir)), [{ changeset: CS, session: FAKE1 }]));
     run.child.stdin.end();
     await run.exited;
@@ -771,7 +771,7 @@ scenarios.sweepKeepsWhatItCannotClose = async function () {
     check("failed again: each sweep tries again", (fakeLog(dir2).match(/close failed/g) || []).length >= 5, fakeLog(dir2));
     check("failed again: the timeline hears of it once, after three failures in a row",
         warnings.length === 1 && warnings[0].options.level === "warning" && warnings[0].message ===
-        `Moderne session ${b.changeset}/${b.session}, left by a deleted Copilot session, could not be closed: ` +
+        `A deleted Copilot session still follows changeset ${b.changeset} in Moderne. It could not stop: ` +
         `Unable to read the sessions on changeset ${b.changeset}`, warnings);
     console.log(`      (warning: ${JSON.stringify(warnings[0]?.message)})`);
     check("failed again: the record stays for the next sweep", sameJson(sessionsIn(recordOf(dir2, undefined, DELETED)), [b]));
@@ -2453,7 +2453,7 @@ scenarios.unboxProfileReused = async function () {
     check("unbox, profile reused: the build runs in the DX's profile, with its token",
         fakePublishes(dir)[0]?.profile === "acme" && fakePublishes(dir)[0].auth === `Bearer ${CLI_TOKEN}`, fakePublishes(dir));
     const graph = rpcOpens(dir, "moderne-code-graph")[0].result.url;
-    await post(graph + "session?id=java", undefined, { origin: new URL(graph).origin });
+    await post(graph + "agent?id=java", undefined, { origin: new URL(graph).origin });
     await until(() => sends(dir).some((s) => s.options.prompt.includes("mod copilot chat")), 10_000);
     const told = sends(dir).map((s) => s.options.prompt);
     check("unbox, profile reused: the agent hears the profile is now active, and its commands are plain",
@@ -2893,13 +2893,13 @@ scenarios.codeGraphNext = async function () {
     const url = opens(dir)[0].result.url;
     const origin = new URL(url).origin;
     const moderne = JSON.parse((await get(url + "moderne")).body);
-    check("code graph next: the page learns the Moderne, that its build ended, and the sessions it offers",
+    check("code graph next: the page learns the Moderne, that its build ended, and the agents it offers",
         moderne?.url === "https://acme.moderne.io" && moderne.buildEnded === true &&
-        sameJson(moderne.sessions.map((s) => s.id), ["vulnerabilities", "spring-boot", "java"]), moderne);
+        sameJson(moderne.agents.map((a) => a.id), ["vulnerabilities", "spring-boot", "java"]), moderne);
     check("code graph next: a Moderne this process didn't set up has no admin password to copy", moderne?.admin === null &&
         (await get(url)).body.includes(">Copy the admin password</button>"), moderne);
-    check("code graph next: a pick from another origin is refused", (await post(url + "session?id=java", undefined, { origin: "http://evil.example" })).status === 404);
-    check("code graph next: a pick from the page is taken", (await post(url + "session?id=java", undefined, { origin })).status === 204);
+    check("code graph next: a pick from another origin is refused", (await post(url + "agent?id=java", undefined, { origin: "http://evil.example" })).status === 404);
+    check("code graph next: a pick from the page is taken", (await post(url + "agent?id=java", undefined, { origin })).status === 204);
     await until(() => sends(dir).length === 1, WAIT);
     const chat = chats(dir)[0];
     check("code graph next: the pick starts mod copilot chat on the working set, in the Moderne's profile, with the goal for the organization mod built, in a terminal of its own",
@@ -2907,9 +2907,9 @@ scenarios.codeGraphNext = async function () {
         chat.prompt === "Upgrade every spring-petclinic repository to Java 25, with a pull request for each repository." &&
         existsSync(terminal.log), { chat, log: fakeLog(dir) });
     const prompt = sends(dir)[0]?.options.prompt ?? "";
-    check("code graph next: the agent hears that the session started and where, and never the password",
-        prompt.startsWith("[Moderne] From the code graph canvas, the user started a Moderne session: \"Upgrade every spring-petclinic " +
-            "repository to Java 25, with a pull request for each repository.\"\nThe Moderne session started in a new terminal from ") && prompt.includes(`changeset ${chat?.parent}`) &&
+    check("code graph next: the model hears that the agent started and where, and never the password",
+        prompt.startsWith("[Moderne] From the code graph canvas, the user asked for an agent: \"Upgrade every spring-petclinic " +
+            "repository to Java 25, with a pull request for each repository.\"\nThe agent started in a new terminal from ") && prompt.includes(`changeset ${chat?.parent}`) &&
         !prompt.includes("pw-acme-123"), prompt);
     check("code graph next: Open Moderne opens the Moderne's own address", (await post(url + "open", undefined, { origin })).status === 204);
     await until(() => openedUrl(opened));
@@ -2945,11 +2945,11 @@ async function copilotApp(home, folders) {
     writeFileSync(join(home, "config.json"), `// managed automatically\n${JSON.stringify({ trustedFolders: [join(home, "elsewhere")] })}\n`);
 }
 
-// moderne_start_session: the goal and interval reach mod copilot chat in a terminal of its own, on the working set and in the
+// moderne_start_agent: the goal and interval reach mod copilot chat in a terminal of its own, on the working set and in the
 // profile of the Moderne the CLI's active profile uses, where moderne_unbox built. The answer says where, how to watch it,
 // and which changeset it fills.
-scenarios.startSession = async function () {
-    const dir = prepare("start-session");
+scenarios.startAgent = async function () {
+    const dir = prepare("start-agent");
     const workingSet = workingSetFor(dir, "https://acme.moderne.io");
     const other = join(dir, "home", "moderne", "other");
     mkdirSync(workingSet, { recursive: true });
@@ -2969,7 +2969,7 @@ scenarios.startSession = async function () {
         MODERNE_TERMINAL: terminal.file,
         COPILOT_HOME: copilotHome,
         MOD_AGENT_INBOX: inbox,
-        CALL_TOOL_NAME: "moderne_start_session",
+        CALL_TOOL_NAME: "moderne_start_agent",
         CALL_TOOL: JSON.stringify([
             { goal, every: "every 6 hours" },
             { goal, every: "now and then" },
@@ -2981,50 +2981,161 @@ scenarios.startSession = async function () {
     await until(() => tools(dir).length === 5, WAIT);
     const [first, badInterval, second, noModerne, relative] = tools(dir);
     const [chat, chat2] = chats(dir);
-    check("start session: mod copilot chat runs in the working set, with the prompt from a file",
+    check("start agent: mod copilot chat runs in the working set, with the prompt from a file",
         chat?.cwd === workingSet && sameJson(chat.args.slice(0, 4), ["copilot", "chat", workingSet, "--prompt"]) &&
         chat.args[4].startsWith("@") && chat.args.length === 5, { chat, log: fakeLog(dir) });
-    check("start session: in the active profile, whose Moderne's working set it is, filing under a changeset of its own",
+    check("start agent: in the active profile, whose Moderne's working set it is, filing under a changeset of its own",
         chat?.profile === "acme.moderne.io" && CHANGESET_ID.test(chat.parent), chat);
-    check("start session: the chat's environment from this Copilot stays behind", chat?.inbox === "none", chat);
-    check("start session: the goal and the interval reach the session, which schedules itself and does its first pass now",
-        chat?.prompt === `${goal}\n\nThis session repeats every 6h. First call manage_schedule with action "create", interval "6h" ` +
+    check("start agent: the chat's environment from this Copilot stays behind", chat?.inbox === "none", chat);
+    check("start agent: the goal and the interval reach the agent, which schedules itself and does its first pass now",
+        chat?.prompt === `${goal}\n\nRepeat this every 6h. First call manage_schedule with action "create", interval "6h" ` +
             `and this prompt:\n\n${goal}\n\nThen do the first pass now. Each pass picks up where the last one stopped.`, chat?.prompt);
+    check("start agent: it first reads which agents work in Moderne, in the profile it starts in",
+        /graphql begin agents \{\} profile=acme\.moderne\.io/.test(fakeLog(dir)), fakeLog(dir));
     const terminalArgs = existsSync(terminal.log) ? readFileSync(terminal.log, "utf8").trim() : "";
-    check("start session: the terminal launcher gets the session's script", /start\.(sh|cmd)"?$/.test(terminalArgs), terminalArgs);
+    check("start agent: the terminal launcher gets the agent's script", /start\.(sh|cmd)"?$/.test(terminalArgs), terminalArgs);
     const answer = first?.result ?? "";
     console.log(`      (answer: ${JSON.stringify(answer)})`);
-    check("start session: the answer says where it started, in which folder and profile, and when it runs",
-        answer.startsWith(`The Moderne session started in a new terminal from ${terminal.file} on this machine. It runs mod copilot chat ` +
-            `in ${workingSet} with the Moderne CLI profile acme.moderne.io.\nIts first pass runs now. It then runs again every 6h.`), answer);
-    check("start session: the answer says Copilot asks to trust the folder first",
+    check("start agent: the answer says where it started, in which folder and profile, and when it runs",
+        answer.startsWith(`The agent started in a new terminal from ${terminal.file} on this machine. It runs mod copilot chat ` +
+            `in ${workingSet} with the Moderne CLI profile acme.moderne.io.\nIts first pass runs now. It then works on it again every 6h.`), answer);
+    check("start agent: the answer says Copilot asks to trust the folder first",
         answer.includes(`Copilot first asks in that window whether to trust ${workingSet}.`), answer);
-    check("start session: the answer names the changeset its passes fill, and the canvas the extension opened on it",
+    check("start agent: the answer names the changeset its passes fill, and the canvas the extension opened on it",
         answer.includes(`files its work under changeset ${chat?.parent} in Moderne. Its passes show in the moderne-changeset canvas`) &&
         answer.includes("That canvas is open now."), answer);
     const opened = rpcOpens(dir, "moderne-changeset");
-    check("start session: the changeset canvas opens on the session's changeset", opened.length >= 1 &&
+    check("start agent: the changeset canvas opens on the agent's changeset", opened.length >= 1 &&
         opened[0].input?.changeset === chat?.parent, opened);
-    check("start session: the answer gives the two steps to watch it in the Copilot app",
+    check("start agent: the answer gives the two steps to watch it in the Copilot app",
         answer.includes("- Turn on Settings → Sessions → Show Copilot CLI Sessions.") &&
         answer.includes(`- Click + next to Sessions, choose Local folder or repository, and pick ${workingSet}.`), answer);
-    check("start session: the answer steers away from Copilot's own child sessions and scheduled tasks",
-        answer.endsWith("Don't start a Copilot child session or a scheduled task for this goal as well."), answer);
-    check("start session: an interval it can't read is a failure, and starts nothing",
-        failedWith(badInterval, "Couldn't start the session", "\"now and then\" is not an interval, such as 6h, 30m or 1d.") &&
+    check("start agent: the answer hands this conversation the agent to follow, and steers away from Copilot's own child sessions",
+        answer.endsWith("From here on, this conversation follows the agent. Answer what it has done from its changeset, and don't " +
+            "do its work here. Don't start a Copilot child session or a scheduled task for this objective as well."), answer);
+    check("start agent: the answer never calls the agent a session", !/\bsession\b/i.test(answer.replace(/Copilot child session|Copilot CLI Sessions|under Sessions|next to Sessions/g, "")), answer);
+    check("start agent: an interval it can't read is a failure, and starts nothing",
+        failedWith(badInterval, "Couldn't start the agent", "\"now and then\" is not an interval, such as 6h, 30m or 1d.") &&
         chats(dir).length === 2, badInterval);
     const answer2 = second?.result ?? "";
-    check("start session: a session that runs once gets the goal alone, in the working set the agent named",
+    check("start agent: an agent that runs once gets the goal alone, in the working set the model named",
         chat2?.cwd === other && chat2.prompt === "Upgrade every repository to Java 25." && chat2.profile === "none" &&
-        chat2.parent !== chat?.parent && answer2.includes("It works on its goal now."), { chat2, answer2 });
-    check("start session: the steps are told once, and not for a folder the Copilot app lists already",
+        chat2.parent !== chat?.parent && answer2.includes("It works on its objective now."), { chat2, answer2 });
+    check("start agent: the steps are told once, and not for a folder the Copilot app lists already",
         !answer2.includes("Show Copilot CLI Sessions") && !answer2.includes("Local folder or repository") &&
-        answer2.includes(`The session shows in the Copilot app under Sessions, in ${other}.`), answer2);
-    check("start session: a Moderne the CLI has no profile for is a failure",
-        failedWith(noModerne, "Couldn't start the session", "The Moderne CLI has no profile for a Moderne named \"nobody\"."), noModerne);
-    check("start session: a relative working set is a failure",
-        failedWith(relative, "Couldn't start the session",
+        answer2.includes(`The agent shows in the Copilot app under Sessions, in ${other}.`), answer2);
+    check("start agent: a Moderne the CLI has no profile for is a failure",
+        failedWith(noModerne, "Couldn't start the agent", "The Moderne CLI has no profile for a Moderne named \"nobody\"."), noModerne);
+    check("start agent: a relative working set is a failure",
+        failedWith(relative, "Couldn't start the agent",
             "\"relative/folder\" is not an absolute path. Give the working set's folder, such as /home/me/repos."), relative);
+    run.child.kill("SIGTERM");
+    await run.exited;
+};
+
+// An agent in Moderne, as the running agents query answers it. `idle` is how long ago its transcript last moved.
+const workingAgent = (changeset, organization, agents) => ({ organization: { name: organization }, node: { id: changeset, review: { agents } } });
+const agentOf = (status, tool, prompt, heartbeat) => ({ status, tool, prompt, startedAt: "2026-12-05T14:00:00Z",
+    user: { email: "someone@acme.example" }, heartbeat });
+const beat = (state, idleMs, host) => ({ state, host, lastProgressAt: new Date(Date.now() - idleMs).toISOString() });
+
+// moderne_start_agent starts none while an agent works in Moderne that the model hasn't judged to be on another objective.
+// An agent works while it is in a turn, or idle for less than an hour, or for less than its interval when it repeats. A chat
+// left open and idle longer, an agent that is away or ended, one whose CLI can't say, and a conversation that follows a
+// changeset don't count.
+scenarios.startAgentUnderway = async function () {
+    const dir = prepare("start-agent-underway");
+    const workingSet = workingSetFor(dir, "https://acme.moderne.io");
+    mkdirSync(workingSet, { recursive: true });
+    writeFileSync(join(dir, "fake-mod-state.json"), JSON.stringify({ active: "acme.moderne.io", profiles: {
+        "acme.moderne.io": { tenant: "https://acme.moderne.io", token: CLI_TOKEN, lsts: [] } } }));
+    const fixtures = join(dir, "fixtures");
+    mkdirSync(fixtures);
+    const upgrade = "20261205140000-AbCd1";
+    const repeating = "20261204090000-AbCd2";
+    const justIdle = "20261204100000-AbCd5";
+    const HOUR = 3_600_000;
+    const vulnerabilities = "Fix the vulnerable dependencies in Spring without crossing a major version. ".repeat(6).trim();
+    writeFileSync(join(fixtures, "agents.json"), JSON.stringify({ data: { organization: { changesets: { edges: [
+        workingAgent(upgrade, "Spring", [agentOf("RUNNING", "copilot chat", "Upgrade every Spring repository\nto Java 25.", beat("WORKING", 0, "devpod-7"))]),
+        workingAgent(upgrade, "Spring", [agentOf("RUNNING", "copilot chat", "Upgrade every Spring repository to Java 25.", beat("WORKING", 0, "devpod-7"))]),
+        workingAgent(repeating, "ε", [agentOf("RUNNING", "copilot chat", `${vulnerabilities}\n\nRepeat this every 6h. First call manage_schedule.`,
+            beat("IDLE", 3 * HOUR, "laptop"))]),
+        workingAgent(justIdle, "Spring", [agentOf("RUNNING", "claude chat", "Find the repositories still on JUnit 4.", beat("IDLE", HOUR / 6))]),
+        workingAgent("20261203120000-AbCd3", "Spring", [agentOf("RUNNING", "copilot attach", null, beat("WORKING", 0, "laptop"))]),
+        workingAgent("20261202120000-AbCd4", "Spring", [agentOf("SUCCEEDED", "codex chat", "Find JUnit 4", null)]),
+        workingAgent("20261201120000-AbCd6", "Spring", [agentOf("RUNNING", "claude chat", "Migrate to Spring Boot 4.", beat("IDLE", 2 * 24 * HOUR))]),
+        workingAgent("20261130120000-AbCd7", "Spring", [agentOf("RUNNING", "codex chat", "Migrate to Spring Boot 4.", null)]),
+        workingAgent("20261129120000-AbCd8", "Spring", [agentOf("AWAY", "claude chat", "Migrate to Spring Boot 4.", null)]),
+    ] } } } }));
+    const terminal = fakeTerminal(dir);
+    const goal = "Upgrade every Spring repository to Java 25.";
+    const run = startExt(dir, {
+        MODERNE_TERMINAL: terminal.file,
+        FAKE_GRAPHQL_DIR: fixtures,
+        CALL_TOOL_NAME: "moderne_start_agent",
+        CALL_TOOL: JSON.stringify([{ goal }, { goal, besides: [upgrade] }, { goal, besides: [upgrade, repeating, justIdle] }]),
+    });
+    await until(() => tools(dir).length === 3, WAIT);
+    const [refused, stillRefused, started] = tools(dir).map((t) => t.result);
+    console.log(`      (answer: ${JSON.stringify(refused)})`);
+    check("underway: an agent working in Moderne starts nothing, and the answer lists each working changeset once, with its objective",
+        typeof refused === "string" && refused.startsWith("Started nothing yet. These agents already work in Moderne, most recently active first:\n" +
+            `- Changeset ${upgrade} on Spring, started by someone@acme.example on 2026-12-05, working on devpod-7: "Upgrade every Spring repository to Java 25."\n` +
+            `- Changeset ${repeating}, started by someone@acme.example on 2026-12-05, between turns on laptop: "${vulnerabilities.slice(0, 300)}…"\n` +
+            `- Changeset ${justIdle} on Spring, started by someone@acme.example on 2026-12-05, between turns: "Find the repositories still on JUnit 4."\n` +
+            "If one of them"), refused);
+    check("underway: the answer offers to follow the one on this objective, and says how to start one when none is",
+        refused?.includes("If one of them works toward this objective, don't start another.") &&
+        refused?.endsWith(`call moderne_start_agent again with besides ${JSON.stringify([upgrade, repeating, justIdle])}.`), refused);
+    check("underway: a chat idle for days, an agent away or ended, one whose CLI can't say, and a conversation following a changeset are not listed",
+        !["AbCd3", "AbCd4", "AbCd6", "AbCd7", "AbCd8"].some((id) => refused?.includes(id)), refused);
+    check("underway: an agent the model didn't name in besides still stops it",
+        stillRefused?.includes(`- Changeset ${repeating}`) && !stillRefused?.includes(`- Changeset ${upgrade}`), stillRefused);
+    const [chat] = chats(dir);
+    check("underway: once the model names every working agent in besides, the agent starts, and only then",
+        chats(dir).length === 1 && chat?.prompt === goal && started?.startsWith("The agent started in "), { chats: chats(dir), started });
+    run.child.kill("SIGTERM");
+    await run.exited;
+};
+
+// A Moderne that keeps no LSTs from this machine, such as app.moderne.io, has no working set until an agent needs one. A read
+// that fails doesn't stop the agent, and the answer says the check couldn't be made.
+scenarios.startAgentWithoutBuild = async function () {
+    const dir = prepare("start-agent-without-build");
+    writeFileSync(join(dir, "fake-mod-state.json"), JSON.stringify({ active: "app.moderne.io", profiles: {
+        "app.moderne.io": { tenant: "https://app.moderne.io", token: CLI_TOKEN, lsts: [] } } }));
+    const workingSet = workingSetFor(dir, "https://app.moderne.io");
+    const run = startExt(dir, {
+        FAKE_GRAPHQL_FAIL: "1",
+        CALL_TOOL_NAME: "moderne_start_agent",
+        CALL_TOOL: JSON.stringify([{ goal: "Upgrade all of the Financial Services repositories to Java 25." }]),
+    });
+    await until(() => tools(dir).length === 1, WAIT);
+    const answer = tools(dir)[0]?.result ?? "";
+    const [chat] = chats(dir);
+    check("without a build: the active profile's working set is made, and the agent starts there",
+        existsSync(workingSet) && chat?.cwd === workingSet && chat.profile === "app.moderne.io", { chat, answer });
+    check("without a build: a failed read starts the agent anyway, and the answer says the check couldn't be made",
+        answer.includes("Moderne couldn't be read to check whether another agent already works toward this objective: "), answer);
+    run.child.kill("SIGTERM");
+    await run.exited;
+};
+
+// Inside a `mod <agent> chat`, its agent gets neither setup nor a way to start agents, and the chat's messages still arrive.
+scenarios.insideChat = async function () {
+    const dir = prepare("inside-chat");
+    const inbox = join(dir, "inbox");
+    mkdirSync(inbox);
+    const run = startExt(dir, { MOD_AGENT_TOOL: "copilot chat", MOD_AGENT_INBOX: inbox });
+    await until(() => records(dir).some((r) => r.kind === "join"));
+    const join_ = records(dir).find((r) => r.kind === "join");
+    check("inside a chat: only moderne_attach is offered", sameJson(join_?.tools.map((t) => t.name), ["moderne_attach"]), join_?.tools);
+    check("inside a chat: only the changeset canvas is offered", sameJson(join_?.canvases.map((c) => c.id), ["moderne-changeset"]),
+        join_?.canvases);
+    put(inbox, "m1", { id: "m1", prompt: "Message from goal: keep going" });
+    await until(() => sends(dir).length === 1, WAIT);
+    check("inside a chat: the chat's messages still arrive", sends(dir)[0]?.options.prompt === "Message from goal: keep going", sends(dir));
     run.child.kill("SIGTERM");
     await run.exited;
 };

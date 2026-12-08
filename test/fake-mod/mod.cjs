@@ -59,8 +59,9 @@ if (args[0] === "copilot" && args[1] === "chat") {
 
 // `mod graphql -f name=value ... -`: answers from FAKE_GRAPHQL_DIR/<id>.json (the changeset query),
 // FAKE_GRAPHQL_DIR/repositories-<id>.json (the repositories a peek lists) or FAKE_GRAPHQL_DIR/files-<id>-<path, its
-// slashes made underscores>.json (one repository's files, for a run's diffs or a search's matches), after
-// FAKE_GRAPHQL_DELAY_MS. FAKE_GRAPHQL_FAIL=1 answers with an error.
+// slashes made underscores>.json (one repository's files, for a run's diffs or a search's matches) or
+// FAKE_GRAPHQL_DIR/agents.json (the agents working in Moderne, none without it), after FAKE_GRAPHQL_DELAY_MS.
+// FAKE_GRAPHQL_FAIL=1 answers with an error.
 if (args[0] === "graphql") {
     const vars = {};
     for (let i = 1; i < args.length; i++) {
@@ -76,8 +77,9 @@ if (args[0] === "graphql") {
             return currentUser();
         }
         const kind = query.includes("ModerneChangeset") ? "changeset" : query.includes("ModerneRepositories") ? "repositories"
-            : query.includes("ModerneFiles") ? "files" : query.includes("ModerneMatches") ? "matches" : "other";
-        log(`graphql begin ${kind} ${JSON.stringify(vars)}`);
+            : query.includes("ModerneFiles") ? "files" : query.includes("ModerneMatches") ? "matches"
+            : query.includes("ModerneRunningAgents") ? "agents" : "other";
+        log(`graphql begin ${kind} ${JSON.stringify(vars)} profile=${inEffect}`);
         setTimeout(() => {
             if (process.env.FAKE_GRAPHQL_FAIL) {
                 process.stdout.write(JSON.stringify({ errors: [{ message: "Fake failure from the API" }], data: null }) + "\n");
@@ -85,14 +87,15 @@ if (args[0] === "graphql") {
                 log(`graphql end ${kind} failed`);
                 process.exit(1);
             }
-            const name = kind === "repositories" ? `repositories-${vars.id}.json`
+            const name = kind === "repositories" ? `repositories-${vars.id}.json` : kind === "agents" ? "agents.json"
                 : kind === "files" || kind === "matches" ? `files-${vars.id}-${String(vars.path).replaceAll("/", "_")}.json` : `${vars.id}.json`;
             const file = path.join(process.env.FAKE_GRAPHQL_DIR || __dirname, name);
             let body;
             try {
                 body = fs.readFileSync(file, "utf8");
             } catch {
-                body = JSON.stringify({ data: { organization: { changeset: { edges: [] }, children: { count: 0, edges: [] } } } });
+                body = JSON.stringify({ data: { organization: kind === "agents" ? { changesets: { edges: [] } }
+                    : { changeset: { edges: [] }, children: { count: 0, edges: [] } } } });
             }
             process.stdout.write(body.trim() + "\n");
             log(`graphql end ${kind} ${vars.id}`);

@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "moderne",
-  "description": "Set up Moderne for your GitHub organizations. Watch Moderne build their code. Start long-running mod copilot chat sessions. Follow the changesets they work on.",
+  "description": "Set up Moderne for your GitHub organizations. Watch Moderne build their code. Start agents that change code across your repositories, then follow and steer them.",
   "version": "0.4.0",
   "author": { "name": "Moderne" },
   "homepage": "https://github.com/moderneinc/moderne-copilot-extension",
