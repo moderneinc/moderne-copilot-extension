@@ -16,7 +16,7 @@ The plugin keeps three uses of Copilot apart:
 
 The `moderne-agents` skill carries that rule. Copilot defers the extension's tools and the MCP server's, so the model sees only their names until it searches for one. A skill's description is always in front of it. Before it starts an agent, the tool reads which agents already work in Moderne. It starts none while one works that the model hasn't judged to be on another objective, so two agents never work toward one objective. The model names the ones it judged in `besides`. Moderne says whether each agent works, in `working`. A chat left open and idle stays RUNNING, so RUNNING alone says nothing of work.
 
-Inside a `mod copilot chat`, Copilot loads the plugin too. There `MOD_AGENT_TOOL` is set, and the extension offers only `moderne_attach` and the changeset canvas. AGENTS.md says how a chat's agent starts more agents. The extension still hands the chat its messages.
+Inside a `mod copilot chat`, Copilot loads the plugin too. There `MOD_AGENT_TOOL` is set, and the extension offers `moderne_attach`, the changeset canvas and a `moderne_start_agent` that starts nothing. The model reaches for that tool when an objective comes in, so its answer says the objective is this agent's own, to do here as AGENTS.md says. AGENTS.md also says how a chat's agent starts more agents. The extension still hands the chat its messages.
 
 What the plugin tells users names agents, their objectives and their changesets, as Moderne's own pages do. It never calls them sessions.
 

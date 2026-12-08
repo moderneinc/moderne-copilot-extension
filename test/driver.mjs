@@ -3180,6 +3180,21 @@ scenarios.startAgentWithoutBuild = async function () {
     await run.exited;
 };
 
+
+// A skill's front matter is YAML. Copilot skips a skill whose description doesn't parse, such as one with ": " inside an
+// unquoted value, and says so only in its log.
+scenarios.skillFrontMatter = async function () {
+    const skills = join(HERE, "..", "skills");
+    for (const name of readdirSync(skills)) {
+        const text = readFileSync(join(skills, name, "SKILL.md"), "utf8");
+        const front = text.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? "";
+        const fields = front.split("\n").map((line) => line.match(/^(\w+): (.*)$/));
+        check(`skill ${name}: its front matter has a name and a description, each on one line, with no ": " in a value`,
+            fields.length > 0 && fields.every((f) => f && !f[2].includes(": ")) &&
+            fields.some((f) => f[1] === "name" && f[2] === name) && fields.some((f) => f[1] === "description"), front);
+    }
+};
+
 // Inside a `mod <agent> chat`, its agent gets neither setup nor a way to start agents, and the chat's messages still arrive.
 scenarios.insideChat = async function () {
     const dir = prepare("inside-chat");
@@ -3188,7 +3203,8 @@ scenarios.insideChat = async function () {
     const run = startExt(dir, { MOD_AGENT_TOOL: "copilot chat", MOD_AGENT_INBOX: inbox });
     await until(() => records(dir).some((r) => r.kind === "join"));
     const join_ = records(dir).find((r) => r.kind === "join");
-    check("inside a chat: only moderne_attach is offered", sameJson(join_?.tools.map((t) => t.name), ["moderne_attach"]), join_?.tools);
+    check("inside a chat: moderne_attach and a moderne_start_agent are offered, and no setup",
+        sameJson(join_?.tools.map((t) => t.name), ["moderne_attach", "moderne_start_agent"]), join_?.tools);
     check("inside a chat: only the changeset canvas is offered", sameJson(join_?.canvases.map((c) => c.id), ["moderne-changeset"]),
         join_?.canvases);
     put(inbox, "m1", { id: "m1", prompt: "Message from goal: keep going" });
@@ -3196,6 +3212,24 @@ scenarios.insideChat = async function () {
     check("inside a chat: the chat's messages still arrive", sends(dir)[0]?.options.prompt === "Message from goal: keep going", sends(dir));
     run.child.kill("SIGTERM");
     await run.exited;
+
+    // The model reaches for moderne_start_agent when an objective comes in. Inside an agent it starts nothing, and says the
+    // objective is this agent's own.
+    const dir2 = prepare("inside-chat-start");
+    const run2 = startExt(dir2, {
+        MOD_AGENT_TOOL: "copilot chat", MOD_AGENT_INBOX: inbox, MOD_PARENT_CHANGESET: "20261208191132-ydA8K",
+        CALL_TOOL_NAME: "moderne_start_agent",
+        CALL_TOOL: JSON.stringify([{ goal: "Upgrade all of the Financial Services repositories to Java 25." }]),
+    });
+    await until(() => tools(dir2).length === 1, WAIT);
+    const answer = tools(dir2)[0]?.result ?? "";
+    check("inside a chat: moderne_start_agent starts no agent", chats(dir2).length === 0, chats(dir2));
+    check("inside a chat: its answer says this conversation is the agent, and to do the work here in its changeset",
+        answer.startsWith("Nothing started. This conversation is already a Moderne agent") &&
+        answer.includes("do the work here yourself, as AGENTS.md in the working set says, and file it under changeset " +
+            "20261208191132-ydA8K.") && answer.includes("Don't tell them to start an agent somewhere else"), answer);
+    run2.child.kill("SIGTERM");
+    await run2.exited;
 };
 
 // --- kinds of change --------------------------------------------------------------------------------

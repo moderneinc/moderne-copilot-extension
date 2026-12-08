@@ -93,8 +93,9 @@ let stopping = false;
 // The session exists only once it has joined, so the other tools and canvases read it through this.
 const unboxer = unbox(() => session);
 const agentStarter = moderneAgents(() => session, graphql);
-// `mod <agent> chat` names itself in its agent's environment. There AGENTS.md says how the agent starts more agents, and
-// its Moderne is set up already, so the extension offers neither. It still delivers the chat's messages.
+// `mod <agent> chat` names itself in its agent's environment. There its Moderne is set up already, so the extension offers
+// no setup. Its moderne_start_agent starts nothing and says the objective is the agent's own, since the model reaches for
+// it when an objective comes in. The extension still delivers the chat's messages.
 const inChat = !!process.env.MOD_AGENT_TOOL;
 
 const changesetView = changesetCanvas({ read, webAddress, changesetIdOf, notAChangesetId, getSession: () => session });
@@ -115,7 +116,7 @@ const session = await joinSession({
             "them, and they can message you. Returns your address.",
         parameters: CHANGESET_INPUT,
         handler: (args) => attach(args?.changeset),
-    }, ...(inChat ? [] : [unboxer.tool, agentStarter.tool])],
+    }, ...(inChat ? [agentStarter.inAgentTool] : [unboxer.tool, agentStarter.tool])],
     canvases: [changesetView, ...(inChat ? [] : [codeGraphCanvas(log, { getSession: () => session, cliModernes,
         adminFor: unboxer.adminFor, startAgent: agentStarter.start }), unboxer.canvas])],
 });

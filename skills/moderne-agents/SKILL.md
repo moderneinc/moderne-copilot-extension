@@ -1,6 +1,6 @@
 ---
 name: moderne-agents
-description: Decide who does work across many repositories with Moderne. Answer a question here with Moderne's MCP tools, however many repositories it reads, and change the repository open here yourself. Start an agent with moderne_start_agent when code changes in repositories beyond this one, or an objective is kept up over time. Follow work already underway with the moderne-changesets skill. Use whenever the user asks to search, change, upgrade, migrate or fix code across an organization or many repositories.
+description: Decide who does work across many repositories with Moderne. Answer a question here with Moderne's MCP tools, however many repositories it reads, and change the repository open here yourself. Start an agent with moderne_start_agent when code changes in repositories beyond this one, or an objective is kept up over time. Follow work already underway with the moderne-changesets skill. Use whenever the user asks to search, change, upgrade, migrate or fix code across an organization or many repositories. Inside an agent that mod copilot chat started, the objective is this conversation's own, so do the work here.
 ---
 
 # Who does the work
@@ -14,6 +14,10 @@ Three kinds of request reach this conversation. Tell them apart by where the res
 When it is unclear whether the user means only the repository open here, ask once: this repository, or every repository in the organization?
 
 A question often turns into an objective, as "which repositories still use JUnit 4?" leads to "fix them". Then start an agent. Give it the objective in the user's words, and name what this conversation found by its changeset id rather than retelling it.
+
+## When this conversation is the agent
+
+Inside an agent that `mod copilot chat` started, from the Copilot app or from another conversation, `MOD_AGENT_TOOL` is set, such as to `copilot chat`. Before you start an agent or say you would, run `echo "$MOD_AGENT_TOOL"`. There `moderne_start_agent` starts nothing too, and answers that this conversation is the agent. Then the objective is yours: do the work in this conversation yourself, as AGENTS.md in the working set says, and file it in the agent's changeset. Don't tell the user to start an agent somewhere else.
 
 ## Start an agent
 

@@ -173,7 +173,21 @@ export function moderneAgents(getSession, graphql) {
         }
     }
 
-    return { tool, start };
+    // Inside an agent that mod copilot chat started, the same tool starts nothing. The model reaches for it when an
+    // objective comes in, and its answer says the objective is this agent's own, so the model does the work itself.
+    const inAgentTool = {
+        ...tool,
+        handler: () => {
+            const changeset = process.env.MOD_PARENT_CHANGESET;
+            return "Nothing started. This conversation is already a Moderne agent, which mod copilot chat started. The " +
+                "objective is yours: do the work here yourself, as AGENTS.md in the working set says" +
+                (changeset ? `, and file it under changeset ${changeset}.` : ".") +
+                " Tell the user you are working on it, not that this tool started nothing. Don't tell them to start an " +
+                "agent somewhere else, and don't use Copilot's own child sessions or scheduled tasks for it.";
+        },
+    };
+
+    return { tool, inAgentTool, start };
 }
 
 // Where the prompt and script of an agent this machine started on the changeset are kept.
