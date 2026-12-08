@@ -3186,7 +3186,8 @@ scenarios.startAgentWithoutBuild = async function () {
 scenarios.skillFrontMatter = async function () {
     const skills = join(HERE, "..", "skills");
     for (const name of readdirSync(skills)) {
-        const text = readFileSync(join(skills, name, "SKILL.md"), "utf8");
+        // A Windows checkout ends lines with \r\n.
+        const text = readFileSync(join(skills, name, "SKILL.md"), "utf8").replace(/\r\n/g, "\n");
         const front = text.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? "";
         const fields = front.split("\n").map((line) => line.match(/^(\w+): (.*)$/));
         check(`skill ${name}: its front matter has a name and a description, each on one line, with no ": " in a value`,
