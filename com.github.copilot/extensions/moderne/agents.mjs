@@ -9,6 +9,11 @@
 // The extension names the agent's changeset before it starts, in MOD_PARENT_CHANGESET, where mod copilot chat
 // files what its agent makes. So the moderne-changeset canvas can show the agent's passes as they come.
 //
+// Each agent works in a folder of its own, named by its changeset, beside the working set: <working set>-agents/<id>.
+// mod files an agent's work under whatever changeset its folder has checked out, so agents that shared the working set
+// filed under one another's, and checked out over each other. Inside the working set, mod would build their clones
+// along with the organization.
+//
 // Two agents on one objective collide, so the tool starts none while an agent works in Moderne that the model hasn't
 // judged to be on another objective. Only the model can compare objectives, so it names the changesets of the ones
 // it judged in `besides`, and an agent that started since is still caught. Moderne says which agents work: a chat left
@@ -99,6 +104,8 @@ export function moderneAgents(getSession, graphql) {
         let where;
         try {
             changeset = newChangesetId();
+            place = { ...place, workingSet: place.folder, folder: agentFolder(place.folder, changeset) };
+            mkdirSync(place.folder, { recursive: true });
             const dir = startedDir(changeset);
             mkdirSync(dir, { recursive: true });
             const prompt = join(dir, "prompt.md");
@@ -119,10 +126,10 @@ export function moderneAgents(getSession, graphql) {
 
     // The answer the model relays: where the agent runs, how its passes reach the changeset canvas, and the steps
     // to watch it in the Copilot app that the user hasn't been told yet.
-    function answerOf({ where, folder, profile, changeset, interval, canvas, unread }) {
+    function answerOf({ where, folder, workingSet, profile, changeset, interval, canvas, unread }) {
         const lines = [
-            `The agent started in ${where} on this machine. It runs mod copilot chat in ${folder}` +
-            (profile ? ` with the Moderne CLI profile ${profile}.` : "."),
+            `The agent started in ${where} on this machine. It runs mod copilot chat in ${folder}, a folder of its own ` +
+            `beside the working set ${workingSet}` + (profile ? `, with the Moderne CLI profile ${profile}.` : "."),
             interval
                 ? `Its first pass runs now. It then works on it again every ${interval}. The agent schedules that itself.`
                 : "It works on its objective now.",
@@ -137,12 +144,13 @@ export function moderneAgents(getSession, graphql) {
         const steps = [];
         if (!told.has("cli-sessions")) {
             told.add("cli-sessions");
-            steps.push("Turn on Settings → Sessions → Show Copilot CLI Sessions. The extension can't tell whether it is on.");
+            steps.push("In Settings → Sessions, set Show Copilot CLI Session to a range, such as Last 7 days, rather than Off. " +
+                "The extension can't tell what it is set to.");
         }
         const added = appHasFolder(folder);
         if (added !== true && !told.has(`folder ${folder}`)) {
             told.add(`folder ${folder}`);
-            steps.push(`Click + next to Sessions, choose Local folder or repository, and pick ${folder}.` +
+            steps.push(`Choose File → Add Local Folder or Repository and pick ${folder} itself. The app lists only the agents in a folder it has, not in one under it.` +
                 (added === null ? " The extension can't tell whether it is added already." : ""));
         }
         if (steps.length) {
@@ -172,7 +180,21 @@ export function moderneAgents(getSession, graphql) {
         }
     }
 
-    return { tool, start };
+    // Inside an agent that mod copilot chat started, the same tool starts nothing. The model reaches for it when an
+    // objective comes in, and its answer says the objective is this agent's own, so the model does the work itself.
+    const inAgentTool = {
+        ...tool,
+        handler: () => {
+            const changeset = process.env.MOD_PARENT_CHANGESET;
+            return "Nothing started. This conversation is already a Moderne agent, which mod copilot chat started. The " +
+                "objective is yours: do the work here yourself, as AGENTS.md in the working set says" +
+                (changeset ? `, and file it under changeset ${changeset}.` : ".") +
+                " Tell the user you are working on it, not that this tool started nothing. Don't tell them to start an " +
+                "agent somewhere else, and don't use Copilot's own child sessions or scheduled tasks for it.";
+        },
+    };
+
+    return { tool, inAgentTool, start };
 }
 
 // Where the prompt and script of an agent this machine started on the changeset are kept.
@@ -282,6 +304,11 @@ async function placeOf(workingSet, moderne) {
         throw new Error(`There is no folder at ${folder}.`);
     }
     return { folder, profile: chosen?.profile ?? null };
+}
+
+// The agent's own folder: <working set>-agents/<changeset>.
+function agentFolder(workingSet, changeset) {
+    return join(`${workingSet.replace(/[\\/]+$/, "")}-agents`, changeset);
 }
 
 function changedAt(folder) {
