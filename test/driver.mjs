@@ -901,6 +901,7 @@ scenarios.canvasServe = async function () {
     const body = JSON.parse(answer.body || "{}");
     check("canvas: changeset route answers the read", answer.status === 200 && body.changeset === ROOT &&
         body.data?.organization?.changeset?.edges?.[0]?.node?.id === ROOT && body.error === null && !!body.readAt, answer.body.slice(0, 200));
+    check("canvas: a changeset this machine started no agent on has no start", body.started === null, body.started);
     check("canvas: mod graphql got -f id=<changeset> and the query on stdin", /graphql begin changeset \{"id":"20261108042531-nYfvW"\}/.test(fakeLog(dir)), fakeLog(dir));
     check("canvas: the read names the Moderne the CLI uses, for links", body.web === TENANT, body.web);
 
@@ -1616,6 +1617,65 @@ function unboxPageScript({ reducedMotion }) {
     runInContext(script, context);
     return { show: context.show, mark: document.getElementById("mark") };
 }
+
+// canvas.html's script, run against a stand-in for the DOM it uses, with `answer` for each read of the changeset. It
+// answers what the page shows, and how long it waits before it reads again.
+async function changesetPage(answer) {
+    const script = readFileSync(join(SRC, "canvas.html"), "utf8").match(/<script>([\s\S]*?)<\/script>/)[1];
+    class Node {
+        children = [];
+        content = { firstElementChild: null };
+        dataset = {};
+        style = {};
+        classList = { add() {}, remove() {}, toggle() {} };
+        append(...children) { this.children.push(...children); }
+        replaceChildren(...children) { this.children = children; }
+        set textContent(text) { this.children = [text]; }
+        get text() { return this.children.map((c) => (c instanceof Node ? c.text : String(c))).join(" "); }
+        setAttribute() {}
+        addEventListener() {}
+        querySelectorAll() { return []; }
+    }
+    const elements = new Map();
+    const element = (id) => elements.get(id) ?? elements.set(id, new Node()).get(id);
+    let wait = null;
+    const context = createContext({
+        Node, URL, Intl,
+        document: { hidden: false, getElementById: element, createElement: () => new Node(), createElementNS: () => new Node(),
+            addEventListener() {}, querySelectorAll: () => [] },
+        localStorage: { getItem: () => null, setItem() {} },
+        fetch: async () => ({ ok: true, json: async () => answer }),
+        setTimeout: (_, ms) => (wait = ms), clearTimeout() {},
+    });
+    runInContext(script, context);
+    await until(() => wait !== null);
+    return { main: element("main").text, title: element("title").text, wait };
+}
+
+// An agent makes its changeset once its chat opens, seconds after the canvas does. Until then the canvas says it is starting.
+scenarios.changesetStarting = async function () {
+    const answer = (startedMsAgo, edges = []) => ({ changeset: ROOT, readAt: new Date().toISOString(), error: null, web: "https://acme.moderne.io",
+        started: startedMsAgo === null ? null : { objective: "Upgrade every repository to Java 25.", at: new Date(Date.now() - startedMsAgo).toISOString() },
+        data: { organization: { changeset: { edges }, children: { count: 0, edges: [] } } } });
+    const just = await changesetPage(answer(2_000));
+    check("starting: the canvas of an agent that was just started says so, and looks again within seconds",
+        just.title === "Upgrade every repository to Java 25." && just.main.includes("The agent is starting") && just.wait === 3_000, just);
+    const waiting = await changesetPage(answer(300_000));
+    check("starting: an agent still starting after a minute is looked for less often",
+        waiting.main.includes("The agent is starting") && waiting.wait === 10_000, waiting);
+    const unstarted = await changesetPage(answer(660_000));
+    check("starting: after ten minutes the canvas says the agent hasn't started",
+        unstarted.main.includes("The agent hasn't started") && unstarted.wait === 30_000, unstarted);
+    const unknown = await changesetPage(answer(null));
+    check("starting: a changeset no agent was started on here is still one Moderne doesn't have",
+        unknown.main.includes("No changeset") && unknown.main.includes("Moderne has none with this id that you can see.") &&
+        unknown.title === `Changeset ${ROOT}` && unknown.wait === 30_000, unknown);
+    const node = { __typename: "OrganizationRevision", id: ROOT, name: "Upgrade to Java 25", createdAt: new Date().toISOString(),
+        review: { agents: [{ tool: "copilot chat", status: "RUNNING", heartbeat: { state: "WORKING" } }] } };
+    const there = await changesetPage(answer(8_000, [{ organization: { id: "ALL", name: "ALL" }, node }]));
+    check("starting: once Moderne has the changeset, the canvas shows it",
+        there.title === "Upgrade to Java 25" && there.main.includes("The agent is working.") && there.wait === 10_000, there);
+};
 
 // The mark breathes while the launch works. It holds still while the page asks or once Moderne is ready, and dims on a
 // failure. With reduced motion it never breathes.
@@ -3007,6 +3067,9 @@ scenarios.startAgent = async function () {
     const opened = rpcOpens(dir, "moderne-changeset");
     check("start agent: the changeset canvas opens on the agent's changeset", opened.length >= 1 &&
         opened[0].input?.changeset === chat?.parent, opened);
+    const shown = JSON.parse((await get(opened[0].result.url + "changeset")).body);
+    check("start agent: the canvas learns the agent's objective and when it started, since Moderne has no changeset for it yet",
+        shown.started?.objective === goal && Math.abs(Date.now() - Date.parse(shown.started.at)) < 120_000, shown);
     check("start agent: the answer gives the two steps to watch it in the Copilot app",
         answer.includes("- Turn on Settings → Sessions → Show Copilot CLI Sessions.") &&
         answer.includes(`- Click + next to Sessions, choose Local folder or repository, and pick ${workingSet}.`), answer);

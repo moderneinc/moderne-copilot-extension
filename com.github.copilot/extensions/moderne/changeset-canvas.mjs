@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs";
 import { CanvasError, createCanvas } from "@github/copilot-sdk/extension";
 import { canvasViews, serveCanvas } from "./canvas-server.mjs";
+import { startedOn } from "./agents.mjs";
 import { log } from "./host.mjs";
 import { kindsOfChange } from "./changes.mjs";
 
@@ -135,7 +136,8 @@ export function changesetCanvas({ read, webAddress, changesetIdOf, notAChangeset
         }
         if (route === "changeset") {
             const [answer, web] = await Promise.all([read(`changeset ${id}`, CHANGESET, { id }), webAddress()]);
-            return sendJson({ changeset: id, web, ...answer });
+            // Moderne has the changeset of an agent started here only once the agent's chat opens on it.
+            return sendJson({ changeset: id, web, started: startedOn(id), ...answer });
         }
         const under = url.searchParams.get("changeset") ?? "";
         if (route === "peek") {

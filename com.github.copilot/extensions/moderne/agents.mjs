@@ -99,7 +99,7 @@ export function moderneAgents(getSession, graphql) {
         let where;
         try {
             changeset = newChangesetId();
-            const dir = join(cliHome(), "agent", "started", changeset);
+            const dir = startedDir(changeset);
             mkdirSync(dir, { recursive: true });
             const prompt = join(dir, "prompt.md");
             writeFileSync(prompt, promptOf(what, interval) + "\n");
@@ -173,6 +173,21 @@ export function moderneAgents(getSession, graphql) {
     }
 
     return { tool, start };
+}
+
+// Where the prompt and script of an agent this machine started on the changeset are kept.
+function startedDir(changeset) {
+    return join(cliHome(), "agent", "started", changeset);
+}
+
+/** The agent this machine started on the changeset: its objective, and when it started, as an ISO time. Null for none. */
+export function startedOn(changeset) {
+    const prompt = join(startedDir(changeset), "prompt.md");
+    try {
+        return { objective: readFileSync(prompt, "utf8").trim().split(/\r?\n/)[0], at: statSync(prompt).mtime.toISOString() };
+    } catch {
+        return null;
+    }
 }
 
 // The changesets that agents work on now, each with its agents, most recently active first.
