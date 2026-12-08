@@ -1,6 +1,6 @@
 ---
 name: moderne-changesets
-description: Answer questions about a Moderne changeset and what the agent behind it did. Covers the recipe runs and searches under it, what each changed or found, in which repositories and files, and what came of it. Use when the user asks what has been done so far, about a changeset or a mod copilot chat session's work, about a run or search in the moderne-changeset canvas, or about "this" change they have open there.
+description: Answer questions about a Moderne changeset and what the agent behind it did. Covers the recipe runs and searches under it, what each changed or found, in which repositories and files, what came of it, and how many tool calls the agent made and how many went to Moderne. Use when the user asks what has been done so far, about a changeset or a mod copilot chat session's work, about a run or search in the moderne-changeset canvas, or about "this" change they have open there.
 ---
 
 # What a changeset holds
@@ -33,6 +33,19 @@ The canvas `moderne_start_session` opens is `moderne-changeset-<changeset id>`. 
     }
 
 The goal's own changeset holds the prompt the agent was given, in `review { agents { tool prompt startedAt finishedAt } }`.
+
+## How the agent used Moderne
+
+`toolCalls` counts the tool calls agents made on a changeset and on every changeset under it: how many reached Moderne, through its MCP server or `mod`, and what each did there. A call about a recipe run, such as starting it, waiting on it or reading its data tables, counts on that run. So the goal's changeset has the session's whole count, and each run its share:
+
+    query($id: ID!) {
+      organization(id: "ε") {
+        changesets(first: 1, where: {id: {_eq: $id}}) { edges { node { toolCalls { total moderne byFunction { function count } } } } }
+        children: changesets(first: 100, where: {parent: {id: {_eq: $id}}}) { edges { node { id name toolCalls { total moderne } } } }
+      }
+    }
+
+A session run with an older Moderne CLI counts its tool calls in `total` and none in `moderne`.
 
 ## What a run changed or found: mod study
 
