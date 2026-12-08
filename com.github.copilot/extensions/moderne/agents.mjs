@@ -11,9 +11,8 @@
 //
 // Two agents on one objective collide, so the tool starts none while an agent works in Moderne that the model hasn't
 // judged to be on another objective. Only the model can compare objectives, so it names the changesets of the ones
-// it judged in `besides`, and an agent that started since is still caught. An agent works while it is in a turn, or
-// idle for less than an hour, or for less than its interval when it repeats. One whose chat sits open and idle longer
-// than that works on nothing, though Moderne still hears from it.
+// it judged in `besides`, and an agent that started since is still caught. Moderne says which agents work: a chat left
+// open and idle stays RUNNING, but not `working`.
 import { randomInt } from "node:crypto";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -30,13 +29,11 @@ const CHAT_ENV = ["MOD_AGENT_SESSION", "MOD_AGENT_INBOX", "MOD_AGENT_TOOL", "MOD
 const SCANNED = 50;
 const PROMPT_SHOWN = 300;
 const IN_A_TURN = ["STARTING", "WORKING", "STALLED"];
-const IDLE_WORKING_MS = 3_600_000;
-const UNIT_MS = { s: 1_000, m: 60_000, h: 3_600_000, d: 86_400_000 };
 const RUNNING_AGENTS = `
 query ModerneRunningAgents {
   organization(id: "ε") {
     changesets(first: ${SCANNED}, where: {_not: {parent: {}}}, orderBy: [{field: LAST_UPDATED_AT, direction: DESC}]) {
-      edges { organization { name } node { id review { agents { status tool prompt startedAt user { email } heartbeat { host state lastProgressAt } } } } }
+      edges { organization { name } node { id review { agents { working tool prompt startedAt user { email } heartbeat { host state } } } } }
     }
   }
 }`;
@@ -94,7 +91,7 @@ export function moderneAgents(getSession, graphql) {
         }
         const judged = new Set((Array.isArray(besides) ? besides : besides ? [besides] : []).map((id) => String(id).trim()));
         const read = await graphql(RUNNING_AGENTS, {}, place.profile);
-        const working = read.data ? workingChangesets(read.data, Date.now()).filter((c) => !judged.has(c.id)) : [];
+        const working = read.data ? workingChangesets(read.data).filter((c) => !judged.has(c.id)) : [];
         if (working.length) {
             return underway(working);
         }
@@ -178,35 +175,17 @@ export function moderneAgents(getSession, graphql) {
     return { tool, start };
 }
 
-// The changesets that agents work on now, each with its agents, most recently active first. An agent whose tool ends in
-// attach is a conversation following the changeset, not an agent working on it.
-function workingChangesets(data, now) {
+// The changesets that agents work on now, each with its agents, most recently active first.
+function workingChangesets(data) {
     const changesets = new Map();
     for (const edge of data?.organization?.changesets?.edges ?? []) {
         const id = edge?.node?.id;
-        const agents = (edge?.node?.review?.agents ?? []).filter((a) => working(a, now) && !/\battach$/.test(a?.tool ?? ""));
+        const agents = (edge?.node?.review?.agents ?? []).filter((a) => a?.working === true);
         if (id && agents.length && !changesets.has(id)) {
             changesets.set(id, { id, organization: edge.organization?.name, agents });
         }
     }
     return [...changesets.values()];
-}
-
-// Whether the agent works on its objective now. One AWAY or ended has no process, and a CLI too old to say what its agent
-// is doing can't show it works.
-function working(agent, now) {
-    const state = agent?.status === "RUNNING" ? agent.heartbeat?.state : null;
-    if (IN_A_TURN.includes(state)) {
-        return true;
-    }
-    const idleFor = now - Date.parse(agent?.heartbeat?.lastProgressAt ?? "");
-    return state === "IDLE" && idleFor < IDLE_WORKING_MS + repeatsEvery(agent.prompt);
-}
-
-// How often an agent that this tool started repeats, from its prompt, or 0.
-function repeatsEvery(prompt) {
-    const match = /\bRepeat this every (\d+)([smhd])\./.exec(String(prompt ?? ""));
-    return match ? Number(match[1]) * UNIT_MS[match[2]] : 0;
 }
 
 // The answer when agents are working: what each works toward, so the model can tell whether one is on this objective.

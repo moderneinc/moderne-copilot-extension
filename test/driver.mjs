@@ -3033,16 +3033,14 @@ scenarios.startAgent = async function () {
     await run.exited;
 };
 
-// An agent in Moderne, as the running agents query answers it. `idle` is how long ago its transcript last moved.
+// An agent in Moderne, as the running agents query answers it, with whether Moderne says it works.
 const workingAgent = (changeset, organization, agents) => ({ organization: { name: organization }, node: { id: changeset, review: { agents } } });
-const agentOf = (status, tool, prompt, heartbeat) => ({ status, tool, prompt, startedAt: "2026-12-05T14:00:00Z",
-    user: { email: "someone@acme.example" }, heartbeat });
-const beat = (state, idleMs, host) => ({ state, host, lastProgressAt: new Date(Date.now() - idleMs).toISOString() });
+const agentOf = (working, tool, prompt, state, host) => ({ working, tool, prompt, startedAt: "2026-12-05T14:00:00Z",
+    user: { email: "someone@acme.example" }, heartbeat: state || host ? { state, host } : null });
 
 // moderne_start_agent starts none while an agent works in Moderne that the model hasn't judged to be on another objective.
-// An agent works while it is in a turn, or idle for less than an hour, or for less than its interval when it repeats. A chat
-// left open and idle longer, an agent that is away or ended, one whose CLI can't say, and a conversation that follows a
-// changeset don't count.
+// Moderne says which agents work: a chat left open and idle, an agent that ended, and a conversation that follows a
+// changeset don't.
 scenarios.startAgentUnderway = async function () {
     const dir = prepare("start-agent-underway");
     const workingSet = workingSetFor(dir, "https://acme.moderne.io");
@@ -3054,19 +3052,16 @@ scenarios.startAgentUnderway = async function () {
     const upgrade = "20261205140000-AbCd1";
     const repeating = "20261204090000-AbCd2";
     const justIdle = "20261204100000-AbCd5";
-    const HOUR = 3_600_000;
     const vulnerabilities = "Fix the vulnerable dependencies in Spring without crossing a major version. ".repeat(6).trim();
     writeFileSync(join(fixtures, "agents.json"), JSON.stringify({ data: { organization: { changesets: { edges: [
-        workingAgent(upgrade, "Spring", [agentOf("RUNNING", "copilot chat", "Upgrade every Spring repository\nto Java 25.", beat("WORKING", 0, "devpod-7"))]),
-        workingAgent(upgrade, "Spring", [agentOf("RUNNING", "copilot chat", "Upgrade every Spring repository to Java 25.", beat("WORKING", 0, "devpod-7"))]),
-        workingAgent(repeating, "ε", [agentOf("RUNNING", "copilot chat", `${vulnerabilities}\n\nRepeat this every 6h. First call manage_schedule.`,
-            beat("IDLE", 3 * HOUR, "laptop"))]),
-        workingAgent(justIdle, "Spring", [agentOf("RUNNING", "claude chat", "Find the repositories still on JUnit 4.", beat("IDLE", HOUR / 6))]),
-        workingAgent("20261203120000-AbCd3", "Spring", [agentOf("RUNNING", "copilot attach", null, beat("WORKING", 0, "laptop"))]),
-        workingAgent("20261202120000-AbCd4", "Spring", [agentOf("SUCCEEDED", "codex chat", "Find JUnit 4", null)]),
-        workingAgent("20261201120000-AbCd6", "Spring", [agentOf("RUNNING", "claude chat", "Migrate to Spring Boot 4.", beat("IDLE", 2 * 24 * HOUR))]),
-        workingAgent("20261130120000-AbCd7", "Spring", [agentOf("RUNNING", "codex chat", "Migrate to Spring Boot 4.", null)]),
-        workingAgent("20261129120000-AbCd8", "Spring", [agentOf("AWAY", "claude chat", "Migrate to Spring Boot 4.", null)]),
+        workingAgent(upgrade, "Spring", [agentOf(true, "copilot chat", "Upgrade every Spring repository\nto Java 25.", "WORKING", "devpod-7")]),
+        workingAgent(upgrade, "Spring", [agentOf(true, "copilot chat", "Upgrade every Spring repository to Java 25.", "WORKING", "devpod-7")]),
+        workingAgent(repeating, "ε", [agentOf(true, "copilot chat", `${vulnerabilities}\n\nRepeat this every 6h. First call manage_schedule.`,
+            "IDLE", "laptop")]),
+        workingAgent(justIdle, "Spring", [agentOf(true, "claude chat", "Find the repositories still on JUnit 4.", "IDLE")]),
+        workingAgent("20261203120000-AbCd3", "Spring", [agentOf(false, "copilot attach", null, null, "laptop")]),
+        workingAgent("20261202120000-AbCd4", "Spring", [agentOf(false, "codex chat", "Find JUnit 4")]),
+        workingAgent("20261201120000-AbCd6", "Spring", [agentOf(false, "claude chat", "Migrate to Spring Boot 4.", "IDLE", "devpod-9")]),
     ] } } } }));
     const terminal = fakeTerminal(dir);
     const goal = "Upgrade every Spring repository to Java 25.";
@@ -3088,8 +3083,8 @@ scenarios.startAgentUnderway = async function () {
     check("underway: the answer offers to follow the one on this objective, and says how to start one when none is",
         refused?.includes("If one of them works toward this objective, don't start another.") &&
         refused?.endsWith(`call moderne_start_agent again with besides ${JSON.stringify([upgrade, repeating, justIdle])}.`), refused);
-    check("underway: a chat idle for days, an agent away or ended, one whose CLI can't say, and a conversation following a changeset are not listed",
-        !["AbCd3", "AbCd4", "AbCd6", "AbCd7", "AbCd8"].some((id) => refused?.includes(id)), refused);
+    check("underway: an agent Moderne says doesn't work is not listed, such as a chat idle for days or a conversation following a changeset",
+        !["AbCd3", "AbCd4", "AbCd6"].some((id) => refused?.includes(id)), refused);
     check("underway: an agent the model didn't name in besides still stops it",
         stillRefused?.includes(`- Changeset ${repeating}`) && !stillRefused?.includes(`- Changeset ${upgrade}`), stillRefused);
     const [chat] = chats(dir);

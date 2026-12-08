@@ -13,9 +13,9 @@ When the user asks what is running, or about work they have no changeset for, li
 
     mod graphql '{ organization(id: "ε") {
       changesets(first: 50, where: {_not: {parent: {}}}, orderBy: [{field: LAST_UPDATED_AT, direction: DESC}]) {
-        edges { organization { name } node { id name review { agents { status tool prompt startedAt user { email } heartbeat { host state lastProgressAt } } } } } } } }'
+        edges { organization { name } node { id name review { agents { working tool prompt startedAt user { email } heartbeat { host state } } } } } } } }'
 
-RUNNING means Moderne still hears from an agent's process, not that it works. It works while `heartbeat { state }` is WORKING, STARTING or STALLED. IDLE means its chat is open and waits for its next turn, and `lastProgressAt` says when it last did anything. An agent that repeats is idle between passes. One idle for days, AWAY, or with no state works on nothing: its changeset is stalled, and the user may want it finished. One whose `tool` ends in `attach` is a conversation following the changeset, not an agent. An agent's `prompt` says what it works toward, and `heartbeat { host }` where it runs, such as a team machine. Say what each works toward, who started it and when, in a line each. Then follow the one the user means: open the canvas on its changeset, and call `moderne_attach` with it to steer it.
+Moderne says whether each agent works in `working`. A chat left open and idle stays RUNNING but doesn't work, and its changeset has stalled: the user may want it finished. One whose `tool` ends in `attach` is a conversation following the changeset, not an agent. An agent's `prompt` says what it works toward, and `heartbeat { host }` where it runs, such as a team machine. Say what each works toward, who started it and when, in a line each. Then follow the one the user means: open the canvas on its changeset, and call `moderne_attach` with it to steer it.
 
 ## What the user has open
 
