@@ -53,17 +53,17 @@ Copilot gets a message as each step finishes, so it can tell the user what is ha
 
 ## Agents
 
-`moderne_start_agent` starts `mod copilot chat <working set> --prompt @<file>` toward an objective, in a terminal of its own. That is a new cmux tab when Copilot runs inside cmux. Otherwise it is a Ghostty or Terminal window on macOS, a Windows Terminal or console window on Windows, or the first terminal found on Linux. `MODERNE_TERMINAL` names another program.
+`moderne_start_agent` starts `mod copilot chat <folder> --prompt @<file>` toward an objective, in a terminal of its own. That is a new cmux tab when Copilot runs inside cmux. Otherwise it is a Ghostty or Terminal window on macOS, a Windows Terminal or console window on Windows, or the first terminal found on Linux. `MODERNE_TERMINAL` names another program.
 
-With `every`, such as `6h`, the agent repeats through Copilot CLI's `/every`. Its prompt asks it to schedule the repeat first and do its first pass at once. Every pass lands in the same changeset, which the `moderne-changeset` canvas shows. The Copilot app lists the agent once Settings → Sessions → Show Copilot CLI Session is set to a range, such as Last 7 days, rather than Off, and its working set is added with File → Add Local Folder or Repository.
+With `every`, such as `6h`, the agent repeats through Copilot CLI's `/every`. Its prompt asks it to schedule the repeat first and do its first pass at once. Every pass lands in the same changeset, which the `moderne-changeset` canvas shows. The Copilot app lists the agent once Settings → Sessions → Show Copilot CLI Session is set to a range, such as Last 7 days, rather than Off, and its folder is added with File → Add Local Folder or Repository.
 
-The working set is the one of the Moderne the CLI's active profile uses. A Moderne that keeps no LSTs from this machine, such as app.moderne.io, has no build there, so the tool makes the folder.
+Each agent works in a folder of its own, named by its changeset, beside the working set: `<working set>-agents/<changeset>`. mod files an agent's work under whatever changeset its folder has checked out, so agents that shared the working set filed under one another's, and checked out over each other. The working set is the one the model names, or else the one of the Moderne the CLI's active profile uses. A Moderne that keeps no LSTs from this machine, such as app.moderne.io, has no build there, so the tool makes the folder.
 
 ## What it changes on the machine
 
 - A Moderne CLI with profiles gets a profile for this Moderne, which becomes the active one. An older CLI that points at another Moderne is switched only after the user agrees.
 - In Copilot's `mcp-config.json`, the hosted Moderne MCP server is pointed at the same Moderne with the CLI's token. If there is none, one named `moderne-saas` is added. Other servers stay as they are.
-- Builds run in a working set, `~/moderne/<host>`, with a dash for each dot and colon of the Moderne's host. What `mod` writes under its `.moderne` folder says which organization it built last and whether a build is still running.
+- Builds run in a working set, `~/moderne/<host>`, with a dash for each dot and colon of the Moderne's host. Each agent works in `~/moderne/<host>-agents/<changeset>`. What `mod` writes under its `.moderne` folder says which organization it built last and whether a build is still running.
 - The output of the setup commands and of each build goes to `moderne-unbox/<host>-install.log` and `-publish.log` in the system's temporary folder. Only their owner can read that folder.
 - Under the Moderne CLI's home, `~/.moderne/cli` or `MODERNE_CLI_HOME`, `agent/started/<changeset>/` has each agent's prompt and script.
 

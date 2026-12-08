@@ -2962,8 +2962,8 @@ scenarios.codeGraphNext = async function () {
     check("code graph next: a pick from the page is taken", (await post(url + "agent?id=java", undefined, { origin })).status === 204);
     await until(() => sends(dir).length === 1, WAIT);
     const chat = chats(dir)[0];
-    check("code graph next: the pick starts mod copilot chat on the working set, in the Moderne's profile, with the goal for the organization mod built, in a terminal of its own",
-        chat?.cwd === workingSet && chat.args[2] === workingSet && chat.profile === "acme.moderne.io" &&
+    check("code graph next: the pick starts mod copilot chat in a folder of its own beside the working set, in the Moderne's profile, with the goal for the organization mod built, in a terminal of its own",
+        chat?.cwd === join(`${workingSet}-agents`, chat.parent) && chat.args[2] === chat.cwd && chat.profile === "acme.moderne.io" &&
         chat.prompt === "Upgrade every spring-petclinic repository to Java 25, with a pull request for each repository." &&
         existsSync(terminal.log), { chat, log: fakeLog(dir) });
     const prompt = sends(dir)[0]?.options.prompt ?? "";
@@ -3041,8 +3041,10 @@ scenarios.startAgent = async function () {
     await until(() => tools(dir).length === 5, WAIT);
     const [first, badInterval, second, noModerne, relative] = tools(dir);
     const [chat, chat2] = chats(dir);
-    check("start agent: mod copilot chat runs in the working set, with the prompt from a file",
-        chat?.cwd === workingSet && sameJson(chat.args.slice(0, 4), ["copilot", "chat", workingSet, "--prompt"]) &&
+    // Each agent works in a folder of its own, named by its changeset, beside the working set.
+    const own = join(`${workingSet}-agents`, chat?.parent ?? "");
+    check("start agent: mod copilot chat runs in a folder of its own, named by its changeset, beside the working set, with the prompt from a file",
+        existsSync(own) && chat?.cwd === own && sameJson(chat.args.slice(0, 4), ["copilot", "chat", own, "--prompt"]) &&
         chat.args[4].startsWith("@") && chat.args.length === 5, { chat, log: fakeLog(dir) });
     check("start agent: in the active profile, whose Moderne's working set it is, filing under a changeset of its own",
         chat?.profile === "acme.moderne.io" && CHANGESET_ID.test(chat.parent), chat);
@@ -3058,9 +3060,10 @@ scenarios.startAgent = async function () {
     console.log(`      (answer: ${JSON.stringify(answer)})`);
     check("start agent: the answer says where it started, in which folder and profile, and when it runs",
         answer.startsWith(`The agent started in a new terminal from ${terminal.file} on this machine. It runs mod copilot chat ` +
-            `in ${workingSet} with the Moderne CLI profile acme.moderne.io.\nIts first pass runs now. It then works on it again every 6h.`), answer);
+            `in ${own}, a folder of its own beside the working set ${workingSet}, with the Moderne CLI profile acme.moderne.io.\n` +
+            "Its first pass runs now. It then works on it again every 6h."), answer);
     check("start agent: the answer says Copilot asks to trust the folder first",
-        answer.includes(`Copilot first asks in that window whether to trust ${workingSet}.`), answer);
+        answer.includes(`Copilot first asks in that window whether to trust ${own}.`), answer);
     check("start agent: the answer names the changeset its passes fill, and the canvas the extension opened on it",
         answer.includes(`files its work under changeset ${chat?.parent} in Moderne. Its passes show in the moderne-changeset canvas`) &&
         answer.includes("That canvas is open now."), answer);
@@ -3072,7 +3075,7 @@ scenarios.startAgent = async function () {
         shown.started?.objective === goal && Math.abs(Date.now() - Date.parse(shown.started.at)) < 120_000, shown);
     check("start agent: the answer gives the two steps to watch it in the Copilot app",
         answer.includes("- In Settings → Sessions, set Show Copilot CLI Session to a range, such as Last 7 days, rather than Off.") &&
-        answer.includes(`- Choose File → Add Local Folder or Repository and pick ${workingSet} itself.`), answer);
+        answer.includes(`- Choose File → Add Local Folder or Repository and pick ${own} itself.`), answer);
     check("start agent: the answer hands this conversation the agent to follow, and steers away from Copilot's own child sessions",
         answer.endsWith("From here on, this conversation follows the agent. Answer what it has done from its changeset, and don't " +
             "do its work here. Don't start a Copilot child session or a scheduled task for this objective as well."), answer);
@@ -3081,12 +3084,13 @@ scenarios.startAgent = async function () {
         failedWith(badInterval, "Couldn't start the agent", "\"now and then\" is not an interval, such as 6h, 30m or 1d.") &&
         chats(dir).length === 2, badInterval);
     const answer2 = second?.result ?? "";
-    check("start agent: an agent that runs once gets the goal alone, in the working set the model named",
-        chat2?.cwd === other && chat2.prompt === "Upgrade every repository to Java 25." && chat2.profile === "none" &&
+    const own2 = join(`${other}-agents`, chat2?.parent ?? "");
+    check("start agent: an agent that runs once gets the goal alone, in a folder of its own beside the working set the model named",
+        chat2?.cwd === own2 && chat2.prompt === "Upgrade every repository to Java 25." && chat2.profile === "none" &&
         chat2.parent !== chat?.parent && answer2.includes("It works on its objective now."), { chat2, answer2 });
-    check("start agent: the steps are told once, and not for a folder the Copilot app lists already",
-        !answer2.includes("Show Copilot CLI Session") && !answer2.includes("Add Local Folder or Repository") &&
-        answer2.includes(`The agent shows in the Copilot app under Sessions, in ${other}.`), answer2);
+    check("start agent: the setting is told once, and the next agent's own folder gets its step to add it",
+        !answer2.includes("Show Copilot CLI Session") &&
+        answer2.includes(`- Choose File → Add Local Folder or Repository and pick ${own2} itself.`), answer2);
     check("start agent: a Moderne the CLI has no profile for is a failure",
         failedWith(noModerne, "Couldn't start the agent", "The Moderne CLI has no profile for a Moderne named \"nobody\"."), noModerne);
     check("start agent: a relative working set is a failure",
@@ -3172,8 +3176,8 @@ scenarios.startAgentWithoutBuild = async function () {
     await until(() => tools(dir).length === 1, WAIT);
     const answer = tools(dir)[0]?.result ?? "";
     const [chat] = chats(dir);
-    check("without a build: the active profile's working set is made, and the agent starts there",
-        existsSync(workingSet) && chat?.cwd === workingSet && chat.profile === "app.moderne.io", { chat, answer });
+    check("without a build: the active profile's working set is made, and the agent starts in a folder of its own beside it",
+        existsSync(workingSet) && chat?.cwd === join(`${workingSet}-agents`, chat.parent) && chat.profile === "app.moderne.io", { chat, answer });
     check("without a build: a failed read starts the agent anyway, and the answer says the check couldn't be made",
         answer.includes("Moderne couldn't be read to check whether another agent already works toward this objective: "), answer);
     run.child.kill("SIGTERM");

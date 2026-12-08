@@ -21,7 +21,7 @@ Inside an agent that `mod copilot chat` started, from the Copilot app or from an
 
 ## Start an agent
 
-`moderne_start_agent` starts `mod copilot chat` on this machine in a terminal of its own, so the agent keeps working after this conversation ends. Its first pass runs at once. An agent with `every`, such as `6h`, works on it again on that interval. It uses the working set and the CLI profile of the Moderne the CLI's active profile uses. Pass `moderne`, a profile's name, for another Moderne, or `workingSet` when the user names another folder.
+`moderne_start_agent` starts `mod copilot chat` on this machine in a terminal of its own, so the agent keeps working after this conversation ends. Its first pass runs at once. An agent with `every`, such as `6h`, works on it again on that interval. It works in a folder of its own, named by its changeset, beside the working set of the Moderne the CLI's active profile uses, and in that Moderne's CLI profile. Pass `moderne`, a profile's name, for another Moderne, or `workingSet` when the user names another folder.
 
 Relay what the tool answers. It says where the agent runs. It names the changeset the agent's passes fill, and opens the `moderne-changeset` canvas on it. The first time, it also says how to watch the agent in the Copilot app. Give the user those steps once. When agents already work in Moderne, the tool starts nothing and lists them, so you can offer to follow one that is on the same objective.
 
