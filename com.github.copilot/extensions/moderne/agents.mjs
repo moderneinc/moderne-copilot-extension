@@ -137,12 +137,13 @@ export function moderneAgents(getSession, graphql) {
         const steps = [];
         if (!told.has("cli-sessions")) {
             told.add("cli-sessions");
-            steps.push("Turn on Settings → Sessions → Show Copilot CLI Sessions. The extension can't tell whether it is on.");
+            steps.push("In Settings → Sessions, set Show Copilot CLI Session to a range, such as Last 7 days, rather than Off. " +
+                "The extension can't tell what it is set to.");
         }
         const added = appHasFolder(folder);
         if (added !== true && !told.has(`folder ${folder}`)) {
             told.add(`folder ${folder}`);
-            steps.push(`Click + next to Sessions, choose Local folder or repository, and pick ${folder}.` +
+            steps.push(`Choose File → Add Local Folder or Repository and pick ${folder} itself. The app lists only the agents in a folder it has, not in one under it.` +
                 (added === null ? " The extension can't tell whether it is added already." : ""));
         }
         if (steps.length) {

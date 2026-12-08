@@ -55,7 +55,7 @@ Copilot gets a message as each step finishes, so it can tell the user what is ha
 
 `moderne_start_agent` starts `mod copilot chat <working set> --prompt @<file>` toward an objective, in a terminal of its own. That is a new cmux tab when Copilot runs inside cmux. Otherwise it is a Ghostty or Terminal window on macOS, a Windows Terminal or console window on Windows, or the first terminal found on Linux. `MODERNE_TERMINAL` names another program.
 
-With `every`, such as `6h`, the agent repeats through Copilot CLI's `/every`. Its prompt asks it to schedule the repeat first and do its first pass at once. Every pass lands in the same changeset, which the `moderne-changeset` canvas shows. The Copilot app lists the agent once Settings → Sessions → Show Copilot CLI Sessions is on.
+With `every`, such as `6h`, the agent repeats through Copilot CLI's `/every`. Its prompt asks it to schedule the repeat first and do its first pass at once. Every pass lands in the same changeset, which the `moderne-changeset` canvas shows. The Copilot app lists the agent once Settings → Sessions → Show Copilot CLI Session is set to a range, such as Last 7 days, rather than Off, and its working set is added with File → Add Local Folder or Repository.
 
 The working set is the one of the Moderne the CLI's active profile uses. A Moderne that keeps no LSTs from this machine, such as app.moderne.io, has no build there, so the tool makes the folder.
 

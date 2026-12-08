@@ -3071,12 +3071,12 @@ scenarios.startAgent = async function () {
     check("start agent: the canvas learns the agent's objective and when it started, since Moderne has no changeset for it yet",
         shown.started?.objective === goal && Math.abs(Date.now() - Date.parse(shown.started.at)) < 120_000, shown);
     check("start agent: the answer gives the two steps to watch it in the Copilot app",
-        answer.includes("- Turn on Settings → Sessions → Show Copilot CLI Sessions.") &&
-        answer.includes(`- Click + next to Sessions, choose Local folder or repository, and pick ${workingSet}.`), answer);
+        answer.includes("- In Settings → Sessions, set Show Copilot CLI Session to a range, such as Last 7 days, rather than Off.") &&
+        answer.includes(`- Choose File → Add Local Folder or Repository and pick ${workingSet} itself.`), answer);
     check("start agent: the answer hands this conversation the agent to follow, and steers away from Copilot's own child sessions",
         answer.endsWith("From here on, this conversation follows the agent. Answer what it has done from its changeset, and don't " +
             "do its work here. Don't start a Copilot child session or a scheduled task for this objective as well."), answer);
-    check("start agent: the answer never calls the agent a session", !/\bsession\b/i.test(answer.replace(/Copilot child session|Copilot CLI Sessions|under Sessions|next to Sessions/g, "")), answer);
+    check("start agent: the answer never calls the agent a session", !/\bsession\b/i.test(answer.replace(/Copilot child session|Copilot CLI Session|under Sessions/g, "")), answer);
     check("start agent: an interval it can't read is a failure, and starts nothing",
         failedWith(badInterval, "Couldn't start the agent", "\"now and then\" is not an interval, such as 6h, 30m or 1d.") &&
         chats(dir).length === 2, badInterval);
@@ -3085,7 +3085,7 @@ scenarios.startAgent = async function () {
         chat2?.cwd === other && chat2.prompt === "Upgrade every repository to Java 25." && chat2.profile === "none" &&
         chat2.parent !== chat?.parent && answer2.includes("It works on its objective now."), { chat2, answer2 });
     check("start agent: the steps are told once, and not for a folder the Copilot app lists already",
-        !answer2.includes("Show Copilot CLI Sessions") && !answer2.includes("Local folder or repository") &&
+        !answer2.includes("Show Copilot CLI Session") && !answer2.includes("Add Local Folder or Repository") &&
         answer2.includes(`The agent shows in the Copilot app under Sessions, in ${other}.`), answer2);
     check("start agent: a Moderne the CLI has no profile for is a failure",
         failedWith(noModerne, "Couldn't start the agent", "The Moderne CLI has no profile for a Moderne named \"nobody\"."), noModerne);
